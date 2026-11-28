@@ -1,38 +1,131 @@
-import Link from "next/link";
+import Form from "next/form";
 import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
-import { isLocale } from "@/i18n/locales";
+import { isLocale, type Locale } from "@/i18n/locales";
 import { communityText } from "@/i18n/communities";
+import { searchText } from "@/i18n/search";
+import { uiText } from "@/i18n/ui";
 import { requireLocalIdentity, identityDatabase } from "@/server/identity/local";
 import { sessionCookie } from "@/server/identity/policy";
-import { discoverCommunities, CommunityError } from "@/server/communities/service";
+import { discoverCommunities, listMemberCommunities, CommunityError } from "@/server/communities/service";
 import { communityId } from "@/server/communities/policy";
-import { CreateCommunityForm, MembershipControls } from "./forms";
-import { interfaceText } from "@/i18n/interface";
+import { reportOperationalFailure } from "@/server/diagnostics";
+import { Button, ButtonLink } from "@/ui/components/button";
+import { TextField } from "@/ui/components/field";
+import { EmptyState, ErrorState } from "@/ui/components/state";
+import { PlusIcon, SearchIcon } from "@/ui/icons";
+import { sortCommunities, type MemberCommunity } from "../home/member-communities";
+import { CommunityCard, type CommunitySummary } from "./community-card";
+import styles from "./communities.module.css";
+
 export const dynamic = "force-dynamic";
-export default async function Communities({ params, searchParams }: { params: Promise<{ locale: string }>; searchParams: Promise<{ after?: string }> }) {
+
+/** "Your communities" shows this many before "Show all". */
+const yoursPreviewSize = 20;
+
+type Loaded<T> = { status: "ok"; value: T } | { status: "failed" } | { status: "signedOut" } | { status: "notFound" };
+async function load<T>(run: () => Promise<T>): Promise<Loaded<T>> {
+  try { return { status: "ok", value: await run() }; }
+  catch (error) {
+    if (error instanceof CommunityError) return { status: error.status === 401 ? "signedOut" : error.status === 404 ? "notFound" : "failed" };
+    reportOperationalFailure("communities.page.failed");
+    return { status: "failed" };
+  }
+}
+
+/**
+ * Communities: a search field (opens the search Communities tab), "Create
+ * community" (its own page), the viewer's MEMBER communities, then Discover:
+ * every community, newest first, 20 per page, exactly the projection the
+ * discovery API returns.
+ */
+export default async function Communities({ params, searchParams }: { params: Promise<{ locale: string }>; searchParams: Promise<{ after?: string | string[] }> }) {
   const { locale } = await params;
   if (!isLocale(locale)) notFound();
   const text = communityText[locale], { after } = await searchParams;
+  if (Array.isArray(after)) notFound();
   if (after !== undefined) { try { communityId(after); } catch { notFound(); } }
-  let listing: Awaited<ReturnType<typeof discoverCommunities>> | undefined, status = 503;
+
+  let context: { db: ReturnType<typeof identityDatabase>; token: string | undefined } | undefined;
   try {
-    const { context } = requireLocalIdentity(await headers());
-    listing = await discoverCommunities(identityDatabase(context), (await cookies()).get(sessionCookie)?.value, after);
-  } catch (error) { if (error instanceof CommunityError) status = error.status; }
-  if (status === 401) redirect(`/${locale}/signin`);
-  return <>
-    <div className="page-heading"><p className="eyebrow">{interfaceText[locale].discover}</p><h1>{text.title}</h1><p className="page-description">{interfaceText[locale].communitiesIntro}</p>{listing?.canCreate && <a className="button-link" href="#create-heading">{text.create}</a>}</div>
-    {!listing ? <p role="alert">{status === 403 ? text.profileRequired : text.failed}</p> : <>
-      <div className="discovery-layout"><section aria-labelledby="directory-heading"><h2 id="directory-heading">{interfaceText[locale].directory}</h2>
-      {listing.items.length === 0 ? <div className="empty-state"><h3>{text.empty}</h3><p>{interfaceText[locale].emptyCommunities}</p></div> : <ul className="community-list">{listing.items.map((item) => <li key={item.id} className="community-card discovery-card">
-        <p className="card-meta"><span className="badge">{item.visibility === "PUBLIC" ? text.public : text.private}</span>{(item.isOwner || item.membership) && <span>{item.isOwner ? text.owner : item.membership === "MEMBER" ? text.joined : text.pending}</span>}</p>
-        <h3><bdi>{item.name}</bdi></h3><p className="community-description" dir="auto">{item.description}</p>
-        {(item.visibility === "PUBLIC" || item.membership === "MEMBER" || item.isOwner) && <p><Link prefetch={false} href={`/${locale}/communities/${item.id}`}>{text.open}</Link></p>}
-        {!item.isOwner && <MembershipControls locale={locale} id={item.id} visibility={item.visibility} membership={item.membership} actions={item.membership ? ["leave"] : ["join"]} />}
-      </li>)}</ul>}
-      {listing.next && <p><Link prefetch={false} href={`/${locale}/communities?after=${listing.next}`}>{text.next}</Link></p>}
-      </section><div className="discovery-create">{listing.canCreate ? <CreateCommunityForm locale={locale} /> : <div className="form-panel"><p>{text.profileRequired}</p><Link href={`/${locale}/profile`}>{text.profile}</Link></div>}</div></div>
-    </>}
-  </>;
+    const identity = requireLocalIdentity(await headers());
+    context = { db: identityDatabase(identity.context), token: (await cookies()).get(sessionCookie)?.value };
+  } catch { reportOperationalFailure("communities.page.failed"); }
+  const [discovery, yours] = context ? await Promise.all([
+    load(() => discoverCommunities(context.db, context.token, after)),
+    after === undefined ? load(() => listMemberCommunities(context.db, context.token)) : Promise.resolve(undefined),
+  ]) : [{ status: "failed" } as const, undefined];
+  if (discovery.status === "signedOut" || yours?.status === "signedOut") redirect(`/${locale}/signin`);
+  if (discovery.status === "notFound") notFound();
+
+  const listing = discovery.status === "ok" ? discovery.value : undefined;
+  return (
+    <div className={styles.page}>
+      <header className={styles.pageHeader}>
+        <h1 className={styles.heading}>{text.title}</h1>
+        <p className={styles.intro}>{text.intro}</p>
+        {/* Search and create need a working session; the failure state below explains the rest. */}
+        {listing && <div className={styles.headerActions}>
+          <Form action={`/${locale}/search`} className={styles.searchForm} role="search" aria-label={text.searchLabel}>
+            <input type="hidden" name="tab" value="communities" />
+            <div className={styles.searchField}>
+              <TextField id="community-search" name="q" type="search" label={text.searchLabel} maxLength={80}
+                enterKeyHint="search" autoComplete="off" className={styles.searchInput} />
+            </div>
+            <Button type="submit" variant="secondary" icon={<SearchIcon size={18} />}>{searchText[locale].submit}</Button>
+          </Form>
+          {listing?.canCreate && (
+            <ButtonLink href={`/${locale}/communities/new`} variant="primary" prefetch={false} icon={<PlusIcon size={18} />}>{text.create}</ButtonLink>
+          )}
+        </div>}
+        {listing && !listing.canCreate && (
+          <p className={styles.note}><span>{text.needName}</span> <a href={`/${locale}/profile`}>{text.addName}</a></p>
+        )}
+      </header>
+
+      {yours && <YourCommunities locale={locale} loaded={yours} />}
+
+      <section className={styles.section} aria-labelledby="discover-heading">
+        <h2 id="discover-heading" className={styles.sectionHeading}>{text.discover}</h2>
+        {!listing
+          ? <ErrorState title={text.failed} action={<ButtonLink href={`/${locale}/communities${after ? `?after=${after}` : ""}`} prefetch={false}>{uiText[locale].retry}</ButtonLink>} />
+          : listing.items.length === 0
+            ? <EmptyState title={text.discoverEmpty} description={after ? undefined : text.discoverEmptyHint} />
+            : <ul className={styles.list}>
+              {listing.items.map((item) => <li key={item.id}><CommunityCard locale={locale} item={item} /></li>)}
+            </ul>}
+        {listing && (after || listing.next) && (
+          <div className={styles.pager}>
+            {after && <ButtonLink href={`/${locale}/communities`} prefetch={false}>{text.firstPage}</ButtonLink>}
+            {listing.next && <ButtonLink href={`/${locale}/communities?after=${listing.next}`} prefetch={false} variant="primary">{text.next}</ButtonLink>}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function YourCommunities({ locale, loaded }: { locale: Locale; loaded: Loaded<{ items: MemberCommunity[] }> }) {
+  const text = communityText[locale];
+  const summary = (item: MemberCommunity): CommunitySummary => ({ ...item, description: "", membership: "MEMBER" });
+  const items = loaded.status === "ok" ? sortCommunities(loaded.value.items, locale) : [];
+  const card = (item: MemberCommunity) => <li key={item.id}><CommunityCard locale={locale} item={summary(item)} showActions={false} /></li>;
+  return (
+    <section className={styles.section} aria-labelledby="yours-heading">
+      <h2 id="yours-heading" className={styles.sectionHeading}>{text.yours}</h2>
+      {loaded.status !== "ok"
+        ? <ErrorState headingLevel={3} title={text.yoursFailed} />
+        : items.length === 0
+          ? <p className={styles.note}>{text.yoursEmpty}</p>
+          : <>
+            <ul className={styles.list}>{items.slice(0, yoursPreviewSize).map(card)}</ul>
+            {items.length > yoursPreviewSize && (
+              <details className={styles.more}>
+                <summary>{text.showAllYours}</summary>
+                <ul className={styles.list}>{items.slice(yoursPreviewSize).map(card)}</ul>
+              </details>
+            )}
+          </>}
+    </section>
+  );
 }

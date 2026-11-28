@@ -1,5 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { Client } from "pg";
 import { syntheticTokenFor } from "./synthetic-mail";
 import { readManifest, databaseUrl, assertDatabaseIdentity } from "../../tools/database/targets";
@@ -10,6 +12,9 @@ import { identityText } from "../../src/i18n/identity";
 import { sessionCookie } from "../../src/server/identity/policy";
 import { notificationText } from "../../src/i18n/notifications";
 import { avatarInitials } from "../../src/ui/avatar-initials";
+import { communityText } from "../../src/i18n/communities";
+import { homeText } from "../../src/i18n/home";
+import { postText } from "../../src/i18n/posts";
 import { openNotificationsFromShell, openProfileFromShell } from "./shell-navigation";
 
 // UI rebuild Stage 1: the app shell (header, navigation, mobile bar,
@@ -67,7 +72,8 @@ for (const locale of locales) {
     await expect(page.getByRole("main")).toBeFocused();
     await expect(page.getByRole("banner")).toBeVisible();
     await expect(page.getByRole("contentinfo")).toBeVisible();
-    await expect(page.getByRole("search")).toBeVisible();
+    // The header search landmark (Communities has its own, separately labelled one).
+    await expect(page.getByRole("banner").getByRole("search")).toBeVisible();
     const nav = page.getByRole("navigation", { name: text.navigation, exact: true });
     await expect(nav.getByRole("link", { name: text.communities, exact: true })).toHaveAttribute("aria-current", "page");
     await expect(nav.getByRole("link", { name: text.home, exact: true })).not.toHaveAttribute("aria-current");
@@ -257,7 +263,8 @@ for (const locale of locales) {
     const bar = page.getByRole("navigation", { name: text.mobileNavigation, exact: true });
     await expect(bar).toBeVisible();
     await expect(page.getByRole("navigation", { name: text.navigation, exact: true })).toBeHidden();
-    await expect(page.getByRole("search")).toBeHidden();
+    // The header search is hidden on phones (Communities keeps its own search form).
+    await expect(page.getByRole("banner").getByRole("search")).toBeHidden();
     for (const name of [text.home, text.communities, text.search, text.messages]) await expect(bar.getByRole("link", { name, exact: true })).toBeVisible();
     await expect(bar.getByRole("link", { name: text.communities, exact: true })).toHaveAttribute("aria-current", "page");
     await expect(bar.getByRole("link", { name: text.search, exact: true })).toHaveAttribute("href", `/${locale}/search`);
@@ -319,4 +326,67 @@ test("visual tour screenshots for review (light/dark × EN/AR × desktop/phone)"
   await page.screenshot({ path: testInfo.outputPath("not-found-en-desktop.png") });
   await page.goto("/fr");
   await page.screenshot({ path: testInfo.outputPath("global-not-found.png") });
+});
+
+// Stage 2 part (b) review screenshots: Communities, create, the community page
+// for its owner (posts and members), a member and a non-member, "no access",
+// the search Communities tab and the composer's "earlier post" message, in
+// light/dark × EN/AR × 320px/desktop. Written to .cache (gitignored).
+test("visual tour of the communities pages for review", async ({ context, browser }) => {
+  test.skip(process.env.USP_VISUAL_TOUR !== "1", "Manual review only: set USP_VISUAL_TOUR=1");
+  test.setTimeout(600_000);
+  const folder = resolve(".cache/screenshots/communities-part-b");
+  mkdirSync(folder, { recursive: true });
+  const member = await browser.newContext({ baseURL: origin }), outsider = await browser.newContext({ baseURL: origin });
+  try {
+    await signIn(context, "سارة Sara"); await signIn(member, "Omar عمر"); await signIn(outsider, "Lina لينا");
+    const create = async (name: string, description: string, visibility: "PUBLIC" | "PRIVATE") => {
+      const response = await write(context, "/api/communities", { name, description, visibility });
+      expect(response.status()).toBe(201); return (await response.json() as { id: string }).id;
+    };
+    const tag = randomUUID().slice(0, 4);
+    const open = await create(`Algebra 101 · جبر ${tag}`, "Weekly problem sets and exam preparation.\nحلول الواجبات الأسبوعية والتحضير للامتحان.", "PUBLIC");
+    const closed = await create(`Thesis group · مجموعة الأطروحة ${tag}`, "Supervision notes and drafts for final-year projects.", "PRIVATE");
+    for (const [type, title, body] of [["QUESTION", "How do we diagonalize this matrix? كيف نحوّل المصفوفة إلى قطرية؟", "I get stuck after finding the eigenvalues."], ["RESOURCE", "Lecture notes, week 3 · ملاحظات المحاضرة", "Summary of row reduction with worked examples."]] as const) {
+      const response = await write(context, `/api/communities/${open}/posts`, { requestId: randomUUID(), type, title, body, ...(type === "RESOURCE" ? { resourceUrl: "https://example.com/notes" } : {}) });
+      expect(response.status()).toBe(201);
+    }
+    expect((await write(member, `/api/communities/${open}/memberships`, { action: "join" })).status()).toBe(200);
+    expect((await write(outsider, `/api/communities/${closed}/memberships`, { action: "join" })).status()).toBe(200);
+    const ownerPage = await context.newPage(), memberPage = await member.newPage(), outsiderPage = await outsider.newPage();
+    const shoot = async (page: Page, name: string, url: string, ready: (page: Page) => Promise<void>) => {
+      await page.goto(url); await ready(page);
+      await page.screenshot({ path: join(folder, `${name}.png`), fullPage: true });
+    };
+    const heading = (text: string) => async (page: Page) => { await expect(page.getByRole("heading", { level: 1, name: text })).toBeVisible(); };
+    for (const theme of ["light", "dark"] as const) {
+      for (const item of [context, member, outsider]) await item.addCookies([{ name: "theme", value: theme, url: origin, sameSite: "Lax" }]);
+      for (const locale of locales) {
+        const text = communityText[locale];
+        for (const [label, width] of [["desktop", 1360], ["320px", 320]] as const) {
+          for (const page of [ownerPage, memberPage, outsiderPage]) await page.setViewportSize({ width, height: 900 });
+          const suffix = `${theme}-${locale}-${label}`;
+          await shoot(ownerPage, `01-communities-${suffix}`, `/${locale}/communities`, heading(text.title));
+          await shoot(ownerPage, `02-create-${suffix}`, `/${locale}/communities/new`, heading(text.createTitle));
+          await shoot(ownerPage, `03-community-owner-posts-${suffix}`, `/${locale}/communities/${open}`, heading(`Algebra 101 · جبر ${tag}`));
+          await shoot(ownerPage, `04-community-owner-members-${suffix}`, `/${locale}/communities/${closed}?tab=members`, async page => { await expect(page.getByRole("heading", { name: text.requests })).toBeVisible(); });
+          await shoot(memberPage, `05-community-member-${suffix}`, `/${locale}/communities/${open}`, heading(`Algebra 101 · جبر ${tag}`));
+          await shoot(outsiderPage, `06-community-non-member-${suffix}`, `/${locale}/communities/${open}`, heading(`Algebra 101 · جبر ${tag}`));
+          await shoot(outsiderPage, `07-no-access-${suffix}`, `/${locale}/communities/${closed}`, heading(uiText[locale].deniedTitle));
+          await shoot(outsiderPage, `08-search-communities-${suffix}`, `/${locale}/search?tab=communities&q=${tag}`, async page => { await expect(page.locator('[data-search-result="community"]')).toHaveCount(2); });
+          // The composer's "earlier post" message (a 409 answer), on the community page.
+          await ownerPage.goto(`/${locale}/communities/${open}`);
+          const start = ownerPage.getByRole("button", { name: homeText[locale].startPost, exact: true });
+          await expect(start).toBeEnabled(); await start.click();
+          await ownerPage.getByLabel(postText[locale].postTitle, { exact: true }).fill("Retry after a lost answer");
+          await ownerPage.getByLabel(postText[locale].body, { exact: true }).fill("Synthetic text for the conflict message.");
+          await ownerPage.route(`**/api/communities/${open}/posts`, route => route.request().method() === "POST" ? route.fulfill({ status: 409, contentType: "application/json", body: '{"ok":false}' }) : route.fallback());
+          await ownerPage.getByRole("button", { name: postText[locale].publish, exact: true }).click();
+          await expect(ownerPage.getByText(postText[locale].conflict, { exact: true })).toBeVisible();
+          await ownerPage.screenshot({ path: join(folder, `09-earlier-post-message-${suffix}.png`), fullPage: true });
+          await ownerPage.unroute(`**/api/communities/${open}/posts`);
+        }
+      }
+    }
+  } finally { await member.close(); await outsider.close(); }
 });

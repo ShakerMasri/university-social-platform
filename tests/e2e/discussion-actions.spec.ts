@@ -606,8 +606,11 @@ for (const locale of ["en", "ar"] as const) {
   test(`${locale}: comments entry point opens a usable eligible composer`, async ({ context, page }) => {
     const { id, postId } = await setup(context, locale); await page.setViewportSize({ width: 320, height: 900 });
     await page.goto(`/${locale}/communities/${id}`);
-    const card = page.locator(`#post-${postId}`), link = card.getByRole("link", { name: commentText[locale].title, exact: true });
-    await expect(link).toBeVisible(); await link.click(); await expect(page.locator("#comments-heading")).toBeFocused();
+    // The rebuilt community card links its title to the post; the replies action
+    // with its count (and its jump to #comments-heading) returns in Stage 3.
+    const card = page.locator(`#post-${postId}`), link = card.getByRole("heading").getByRole("link");
+    await expect(link).toBeVisible(); await link.click();
+    await expect(page).toHaveURL(new RegExp(`/${locale}/communities/${id}/posts/${postId}$`));
     await expect(page.getByRole("textbox", { name: commentText[locale].body, exact: true })).toBeEnabled();
     await expect(page.getByRole("button", { name: replyText[locale].reply, exact: true })).toBeVisible();
   });

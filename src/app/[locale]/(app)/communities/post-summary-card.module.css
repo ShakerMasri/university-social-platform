@@ -7,6 +7,13 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-card);
 }
+.card:focus {
+  outline: none;
+}
+.card:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-accent);
+  outline-offset: var(--focus-ring-offset);
+}
 @media (max-width: 30rem) {
   .card { padding: var(--space-4); }
 }
@@ -26,6 +33,8 @@
   min-inline-size: 0;
 }
 .author {
+  /* A name in the other script keeps its own direction but stays at the page's start edge. */
+  justify-self: start;
   font-weight: var(--weight-semibold);
   color: var(--color-text);
 }

@@ -7,6 +7,10 @@ import { normalizeEmail } from "../../src/server/database/validation";
 import { confirmSignIn, logout, requestSignIn, updateOwnProfile } from "../../src/server/identity/service";
 import { digest, newToken } from "../../src/server/identity/policy";
 import { changeMembership, createCommunity, discoverCommunities, listMemberCommunities, listMemberships, readCommunity } from "../../src/server/communities/service";
+import { searchCommunities } from "../../src/server/communities/search";
+import { communitySearchInput } from "../../src/server/communities/search-policy";
+import { InputError } from "../../src/server/communities/http";
+import { createPost } from "../../src/server/posts/service";
 import { assertDatabaseIdentity, databaseUrl, readManifest } from "../../tools/database/targets";
 
 const manifest = readManifest(), name = process.env.M1B_TEST_DATABASE, upgradeName = process.env.M3_UPGRADE_DATABASE;
@@ -278,4 +282,124 @@ describe("M3 real PostgreSQL persistence and authorization", () => {
       } finally { await locker.query("ROLLBACK"); await locker.end(); await Promise.all(outcomes); }
     });
   }
+  it("lists Discover newest first with the id as the tie-break, follows its cursor, and refuses an unknown cursor", async () => {
+    const viewer = await user();
+    const older = await createCommunity(db, viewer.token, input("PUBLIC"));
+    const newer = await createCommunity(db, viewer.token, input("PRIVATE"));
+    // A synthetic twin created at exactly the same time: the larger id must come first.
+    const twin = randomUUID();
+    await migration.query('INSERT INTO "Community" (id, "ownerId", name, description, visibility, "createdAt") SELECT $1::uuid, "ownerId", name, description, visibility, "createdAt" FROM "Community" WHERE id = $2::uuid', [twin, newer.id]);
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 4; page++) {
+      const result = await discoverCommunities(db, viewer.token, cursor);
+      seen.push(...result.items.map(item => item.id));
+      if (!result.next || [older.id, newer.id, twin].every(id => seen.includes(id))) break;
+      cursor = result.next;
+    }
+    expect(new Set(seen).size).toBe(seen.length);
+    const rows = (await migration.query<{ id: string; at: number }>('SELECT id::text, extract(epoch FROM "createdAt")::float8 AS at FROM "Community" WHERE id = ANY($1::uuid[])', [seen])).rows;
+    const at = new Map(rows.map(row => [row.id, Number(row.at)]));
+    for (let index = 1; index < seen.length; index++) {
+      const before = seen[index - 1], after = seen[index];
+      expect(at.get(before)! > at.get(after)! || (at.get(before) === at.get(after) && before > after)).toBe(true);
+    }
+    const mine = seen.filter(id => [older.id, newer.id, twin].includes(id));
+    expect(mine).toEqual([...[newer.id, twin].sort().reverse(), older.id]);
+    await denied(discoverCommunities(db, viewer.token, randomUUID()), 404);
+  });
+
+  it("filters the owner's members view by status, and refuses it to members, requesters and outsiders", async () => {
+    const owner = await user(), requester = await user(), member = await user(), outsider = await user(), rejected = await user();
+    const { id } = await createCommunity(db, owner.token, input("PRIVATE"));
+    await changeMembership(db, member.token, id, { action: "join" });
+    await changeMembership(db, owner.token, id, { action: "approve", userId: member.id });
+    await changeMembership(db, requester.token, id, { action: "join" });
+    await changeMembership(db, rejected.token, id, { action: "join" });
+    const pending = async () => (await listMemberships(db, owner.token, id, undefined, "PENDING")).items.map(row => row.userId).sort();
+    expect(await pending()).toEqual([requester.id, rejected.id].sort());
+    expect((await listMemberships(db, owner.token, id, undefined, "PENDING")).items.every(row => row.status === "PENDING")).toBe(true);
+    expect((await listMemberships(db, owner.token, id, undefined, "MEMBER")).items.map(row => row.userId).sort()).toEqual([owner.id, member.id].sort());
+    for (const person of [member, requester, outsider]) {
+      for (const status of ["PENDING", "MEMBER"] as const) await denied(listMemberships(db, person.token, id, undefined, status), 403);
+    }
+    expect(() => listMemberships(db, owner.token, id, undefined, "OWNER" as never)).toThrow();
+    await changeMembership(db, owner.token, id, { action: "approve", userId: requester.id });
+    await changeMembership(db, owner.token, id, { action: "remove", userId: rejected.id });
+    expect(await pending()).toEqual([]);
+    expect((await listMemberships(db, owner.token, id, undefined, "MEMBER")).items.map(row => row.userId).sort()).toEqual([owner.id, member.id, requester.id].sort());
+    await denied(listMemberships(db, newToken(), id, undefined, "PENDING"), 401);
+  });
+
+  it("searches communities with exactly Discover's projection, Arabic and Latin folding, and no post content", async () => {
+    const owner = await user(), viewer = await user(), key = randomBytes(32).toString("hex");
+    const marker = `zx${randomBytes(4).toString("hex")}`;
+    const search = (q: string, token = viewer.token, after?: string) => searchCommunities(db, token, communitySearchInput(new URLSearchParams(after ? { q, after } : { q })), key);
+    const arabic = await createCommunity(db, owner.token, { name: `\u0647\u064e\u0646\u0652\u0640\u062f\u064e\u0633\u0629 ${marker}`, description: "", visibility: "PUBLIC" });
+    const hidden = await createCommunity(db, owner.token, { name: `Private ${marker}`, description: `Syllabus notes ${marker}`, visibility: "PRIVATE" });
+    const latin = await createCommunity(db, owner.token, { name: `CE101 Data ${marker}`, description: "", visibility: "PUBLIC" });
+    await createPost(db, owner.token, hidden.id, { requestId: randomUUID(), type: "DISCUSSION", title: `Only in a post ${marker}post`, body: `Private body ${marker}body` });
+    const all = await search(marker);
+    expect(all.items.map(item => item.id).sort()).toEqual([arabic.id, hidden.id, latin.id].sort());
+    const allowed = ["description", "id", "isOwner", "membership", "name", "visibility"];
+    expect(all.items.every(item => JSON.stringify(Object.keys(item).sort()) === JSON.stringify(allowed))).toBe(true);
+    expect(all.items.find(item => item.id === hidden.id)).toMatchObject({ visibility: "PRIVATE", isOwner: false, membership: null, description: `Syllabus notes ${marker}` });
+    expect((await search(`\u0647\u0646\u062f\u0633\u0629 ${marker}`)).items.map(item => item.id)).toEqual([arabic.id]);
+    expect((await search(`ce101 ${marker.toUpperCase()}`)).items.map(item => item.id)).toEqual([latin.id]);
+    expect((await search(`syllabus ${marker}`)).items.map(item => item.id)).toEqual([hidden.id]);
+    // Post titles and bodies are never searched, even for a private community's owner.
+    expect((await search(`${marker}post`, owner.token)).items).toEqual([]);
+    expect((await search(`${marker}body`, owner.token)).items).toEqual([]);
+    // Every result is a community Discover also lists to the same viewer.
+    const discovered = new Set<string>();
+    let cursor: string | undefined;
+    for (let page = 0; page < 3 && !all.items.every(item => discovered.has(item.id)); page++) {
+      const result = await discoverCommunities(db, viewer.token, cursor);
+      result.items.forEach(item => discovered.add(item.id));
+      if (!result.next) break;
+      cursor = result.next;
+    }
+    expect(all.items.every(item => discovered.has(item.id))).toBe(true);
+    // The viewer's own membership follows request, approval and removal.
+    await changeMembership(db, viewer.token, hidden.id, { action: "join" });
+    expect((await search(`syllabus ${marker}`)).items[0].membership).toBe("PENDING");
+    await changeMembership(db, owner.token, hidden.id, { action: "approve", userId: viewer.id });
+    expect((await search(`syllabus ${marker}`)).items[0].membership).toBe("MEMBER");
+    await changeMembership(db, owner.token, hidden.id, { action: "remove", userId: viewer.id });
+    expect((await search(`syllabus ${marker}`)).items[0].membership).toBe(null);
+    expect((await search(`syllabus ${marker}`, owner.token)).items[0]).toMatchObject({ isOwner: true, membership: "MEMBER" });
+    await denied(search(marker, newToken()), 401);
+  });
+
+  it("pages community search by name with a cursor bound to the viewer and the terms", async () => {
+    const owner = await user(), viewer = await user(), other = await user(), key = randomBytes(32).toString("hex");
+    const marker = `pg${randomBytes(4).toString("hex")}`;
+    const search = (q: string, token = viewer.token, after?: string) => searchCommunities(db, token, communitySearchInput(new URLSearchParams(after ? { q, after } : { q })), key);
+    const ids = Array.from({ length: 25 }, () => randomUUID());
+    await migration.query('INSERT INTO "Community" (id, "ownerId", name, description, visibility) SELECT id, $2::uuid, \'Page \' || $3 || \' \' || lpad(ordinal::text, 2, \'0\'), \'\', \'PUBLIC\' FROM unnest($1::uuid[]) WITH ORDINALITY AS fixture(id, ordinal)', [ids, owner.id, marker]);
+    const first = await search(marker);
+    expect(first.items).toHaveLength(20);
+    expect(first.next).not.toBeNull();
+    const second = await search(marker, viewer.token, first.next!);
+    expect(second.items).toHaveLength(5);
+    expect(second.next).toBeNull();
+    const names = [...first.items, ...second.items].map(item => item.name);
+    expect(names).toEqual(Array.from({ length: 25 }, (_, index) => `Page ${marker} ${String(index + 1).padStart(2, "0")}`));
+    expect(new Set([...first.items, ...second.items].map(item => item.id))).toEqual(new Set(ids));
+    const tampered = `${first.next!.slice(0, -1)}${first.next!.endsWith("0") ? "1" : "0"}`;
+    await expect(search(marker, viewer.token, tampered)).rejects.toBeInstanceOf(InputError);
+    await expect(search(marker, other.token, first.next!)).rejects.toBeInstanceOf(InputError);
+    await expect(search(`${marker} page`, viewer.token, first.next!)).rejects.toBeInstanceOf(InputError);
+    await expect(searchCommunities(db, viewer.token, communitySearchInput(new URLSearchParams({ q: marker, after: first.next! })), randomBytes(32).toString("hex"))).rejects.toBeInstanceOf(InputError);
+  });
+
+  it("limits community search to its own durable budget of 30 attempts per 15 minutes", async () => {
+    const viewer = await user(), key = randomBytes(32).toString("hex");
+    const input = communitySearchInput(new URLSearchParams({ q: `budget${randomBytes(4).toString("hex")}` }));
+    for (let attempt = 0; attempt < 30; attempt++) await searchCommunities(db, viewer.token, input, key);
+    await denied(searchCommunities(db, viewer.token, input, key), 429);
+    expect((await db.identityRateLimit.findUniqueOrThrow({ where: { keyDigest: digest(`community-search:${viewer.id}`) } })).hits).toBe(30);
+    // Other budgets are separate: Discover still works.
+    expect((await discoverCommunities(db, viewer.token)).items.length).toBeGreaterThan(0);
+  });
 });

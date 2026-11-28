@@ -3,15 +3,12 @@ import { Prisma, type PrismaClient } from "../../generated/prisma/client.ts";
 import { authorized, CommunityError, reserveAttempt, withCommunityPostAccess } from "../communities/service.ts";
 import { communityId } from "../communities/policy.ts";
 import { InputError } from "../communities/http.ts";
+import { matchesSql } from "./search-sql.ts";
 import { archiveAnchor, archiveCursor, archiveExcerptLimit, archivePageSize, type ArchiveInput } from "./policy.ts";
 
 // Fixed SQL fragments only. Every term, ID, filter and cursor value is bound.
-// Prisma's ordinary filters cannot normalize Arabic marks/NFC at read time.
-function normalized(text: Prisma.Sql) {
-  return Prisma.sql`lower(regexp_replace(normalize(${text}, NFC), ${"[\u0640\u064b-\u0652\u0670]"}, '', 'g'))`;
-}
 function matches(text: Prisma.Sql, input: ArchiveInput) {
-  return Prisma.join(input.terms.map(term => Prisma.sql`strpos(${normalized(text)}, ${term}) > 0`), " AND ");
+  return matchesSql(text, input.terms);
 }
 function visible(userId: string) {
   return Prisma.sql`(c.visibility = 'PUBLIC' OR c."ownerId" = ${userId}::uuid OR EXISTS

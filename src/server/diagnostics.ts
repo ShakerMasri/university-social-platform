@@ -18,7 +18,9 @@ export type OperationalEvent =
   | "messaging.page.failed"
   | "shell.viewer.failed"
   | "shell.notifications.failed"
-  | "search.page.failed";
+  | "search.page.failed"
+  | "communities.page.failed"
+  | "community.page.failed";
 
 // Fixed event names identify the failing boundary. Never accept an Error,
 // request, URL, headers, query, user identifier or provider-supplied message.

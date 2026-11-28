@@ -18,9 +18,10 @@ describe("reading /search URLs", () => {
     expect(readSearchRequest({ tab: "posts", q: "pointers", community: id, type: "QUESTION", after: "x" }))
       .toEqual({ tab: "posts", query: "pointers", community: id, type: "QUESTION", after: "x", duplicate: false });
   });
-  it("falls back to All for an unknown tab, including the Stage 2 Communities tab", () => {
-    expect(readSearchRequest({ tab: "communities" }).tab).toBe("all");
+  it("reads the Communities tab and falls back to All for an unknown tab", () => {
+    expect(readSearchRequest({ tab: "communities", q: "ce" }).tab).toBe("communities");
     expect(readSearchRequest({ tab: "../admin" }).tab).toBe("all");
+    expect(readSearchRequest({ tab: "Communities" }).tab).toBe("all");
   });
   it("treats empty optional fields as unset", () => {
     expect(readSearchRequest({ q: "x", community: "", type: "" })).toEqual({ tab: "all", query: "x", duplicate: false });
@@ -41,6 +42,8 @@ describe("building /search links", () => {
     expect(searchHref("en", { tab: "people", query: "a b", community: id, type: "QUESTION", after: "c" })).toBe("/en/search?tab=people&q=a+b&after=c");
     expect(searchHref("en", { tab: "posts", query: "q", community: id, type: "RESOURCE" })).toBe(`/en/search?tab=posts&q=q&community=${id}&type=RESOURCE`);
     expect(searchHref("en", { tab: "all", query: "q", after: "c" })).toBe("/en/search?q=q");
+    // Communities keeps its cursor but never the Posts filters.
+    expect(searchHref("en", { tab: "communities", query: "q", community: id, type: "QUESTION", after: "c" })).toBe("/en/search?tab=communities&q=q&after=c");
   });
   it("encodes characters that would otherwise change the URL", () => {
     expect(searchHref("en", { tab: "all", query: "a&tab=people#x" })).toBe("/en/search?q=a%26tab%3Dpeople%23x");

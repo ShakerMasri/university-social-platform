@@ -11,9 +11,9 @@ import { ButtonLink } from "@/ui/components/button";
 import { ErrorState } from "@/ui/components/state";
 import { Tabs } from "@/ui/components/tabs";
 import { loadViewer } from "@/app/[locale]/shell/viewer";
-import { filterCommunities, peopleSearch, postSearch, type Outcome, type SearchContext } from "./search-data";
+import { communitySearch, filterCommunities, peopleSearch, postSearch, type Outcome, type SearchContext } from "./search-data";
 import { allTabPreviewSize, readSearchRequest, searchHref, searchSignature, type SearchRequest } from "./search-request";
-import { KindEmpty, KindFailure, PeopleResultList, PostResultList, type PersonResult, type PostResult } from "./results";
+import { CommunityResultList, KindEmpty, KindFailure, PeopleResultList, PostResultList, type CommunityResult, type PersonResult, type PostResult, type SearchKind } from "./results";
 import { SearchForm } from "./search-form";
 import { FocusResults } from "./focus-results";
 import styles from "./search.module.css";
@@ -22,6 +22,8 @@ export const dynamic = "force-dynamic";
 
 type PostPage = { items: PostResult[]; next: string | null; interrupted: boolean };
 type PeoplePage = { items: PersonResult[]; next: string | null };
+type CommunityPage = { items: CommunityResult[]; next: string | null };
+type KindOutcome = Outcome<PostPage> | Outcome<PeoplePage> | Outcome<CommunityPage>;
 const resultsHeadingId = "search-results-heading";
 
 /**
@@ -57,14 +59,17 @@ export default async function SearchPage({ params, searchParams }: {
   }
 
   const searching = request.query !== "";
-  const [posts, people, communities] = await Promise.all([
-    searching && request.tab !== "people" ? postSearch(context, request) : undefined,
-    searching && request.tab !== "posts" ? peopleSearch(context, request) : undefined,
+  // Each kind runs on the All tab and on its own tab only.
+  const runs = (tab: SearchKind) => searching && (request.tab === "all" || request.tab === tab);
+  const [posts, people, matchingCommunities, communities] = await Promise.all([
+    runs("posts") ? postSearch(context, request) : undefined,
+    runs("people") ? peopleSearch(context, request) : undefined,
+    runs("communities") ? communitySearch(context, request) : undefined,
     request.tab === "posts" ? filterCommunities(context, request) : undefined,
-  ]) as [Outcome<PostPage> | undefined, Outcome<PeoplePage> | undefined, Outcome<{ items: { id: string; name: string }[]; more: boolean }> | undefined];
-  if ([posts, people, communities].some((outcome) => outcome?.status === "signedOut")) redirect(`/${locale}/signin`);
+  ]) as [Outcome<PostPage> | undefined, Outcome<PeoplePage> | undefined, Outcome<CommunityPage> | undefined, Outcome<{ items: { id: string; name: string }[]; more: boolean }> | undefined];
+  if ([posts, people, matchingCommunities, communities].some((outcome) => outcome?.status === "signedOut")) redirect(`/${locale}/signin`);
 
-  const tabs = (["all", "posts", "people"] as const).map((tab) => ({
+  const tabs = (["all", "posts", "people", "communities"] as const).map((tab) => ({
     href: searchHref(locale, { tab, query: request.query, community: request.community, type: request.type }),
     label: text[tab],
     current: request.tab === tab,
@@ -82,8 +87,8 @@ export default async function SearchPage({ params, searchParams }: {
           <KindFailure locale={locale} kind="posts" failure={communities.status} paged={false} retryHref={searchHref(locale, request)} />
         )}
         {(communities === undefined || communities.status === "ok") && (
-          searching ? <Results locale={locale} request={request} posts={posts} people={people} />
-            : <p className={styles.prompt}>{request.tab === "posts" ? text.postsPrompt : request.tab === "people" ? text.peoplePrompt : text.prompt}</p>
+          searching ? <Results locale={locale} request={request} outcomes={{ posts, people, communities: matchingCommunities }} />
+            : <p className={styles.prompt}>{{ all: text.prompt, posts: text.postsPrompt, people: text.peoplePrompt, communities: text.communitiesPrompt }[request.tab]}</p>
         )}
       </section>
       <FocusResults targetId={resultsHeadingId} signature={searchSignature(request)} />
@@ -91,31 +96,31 @@ export default async function SearchPage({ params, searchParams }: {
   );
 }
 
-function Results({ locale, request, posts, people }: {
-  locale: Locale; request: SearchRequest; posts?: Outcome<PostPage>; people?: Outcome<PeoplePage>;
+function Results({ locale, request, outcomes }: {
+  locale: Locale; request: SearchRequest; outcomes: Record<SearchKind, KindOutcome | undefined>;
 }) {
   const text = searchText[locale];
   const retryHref = searchHref(locale, request);
   if (request.tab === "all") {
     return (
       <div className={styles.groups}>
-        <section className={styles.group} aria-labelledby="search-posts-heading">
-          <h3 id="search-posts-heading" className={styles.groupHeading}>{text.posts}</h3>
-          <KindResult locale={locale} kind="posts" outcome={posts} preview request={request} retryHref={retryHref} />
-        </section>
-        <section className={styles.group} aria-labelledby="search-people-heading">
-          <h3 id="search-people-heading" className={styles.groupHeading}>{text.people}</h3>
-          <KindResult locale={locale} kind="people" outcome={people} preview request={request} retryHref={retryHref} />
-        </section>
+        {(["posts", "people", "communities"] as const).map((kind) => (
+          <section key={kind} className={styles.group} aria-labelledby={`search-${kind}-heading`}>
+            <h3 id={`search-${kind}-heading`} className={styles.groupHeading}>{text[kind]}</h3>
+            <KindResult locale={locale} kind={kind} outcome={outcomes[kind]} preview request={request} retryHref={retryHref} />
+          </section>
+        ))}
       </div>
     );
   }
   const kind = request.tab;
-  return <KindResult locale={locale} kind={kind} outcome={kind === "posts" ? posts : people} request={request} retryHref={retryHref} />;
+  return <KindResult locale={locale} kind={kind} outcome={outcomes[kind]} request={request} retryHref={retryHref} />;
 }
 
+const seeAll = { posts: "seeAllPosts", people: "seeAllPeople", communities: "seeAllCommunities" } as const;
+
 function KindResult({ locale, kind, outcome, preview = false, request, retryHref }: {
-  locale: Locale; kind: "posts" | "people"; outcome?: Outcome<PostPage> | Outcome<PeoplePage>;
+  locale: Locale; kind: SearchKind; outcome?: KindOutcome;
   preview?: boolean; request: SearchRequest; retryHref: string;
 }) {
   const text = searchText[locale];
@@ -133,11 +138,13 @@ function KindResult({ locale, kind, outcome, preview = false, request, retryHref
       {kind === "posts" && "interrupted" in page && page.interrupted && <p className={styles.notice} role="status">{archiveText[locale].interrupted}</p>}
       {kind === "posts"
         ? <PostResultList locale={locale} items={items as PostResult[]} headingLevel={headingLevel} />
-        : <PeopleResultList locale={locale} items={items as PersonResult[]} headingLevel={headingLevel} />}
+        : kind === "people"
+          ? <PeopleResultList locale={locale} items={items as PersonResult[]} headingLevel={headingLevel} />
+          : <CommunityResultList locale={locale} items={items as CommunityResult[]} headingLevel={headingLevel} />}
       <div className={styles.pager}>
         {preview && more && (
           <ButtonLink prefetch={false} href={searchHref(locale, { tab: kind, query: request.query })}>
-            {kind === "posts" ? text.seeAllPosts : text.seeAllPeople}
+            {text[seeAll[kind]]}
           </ButtonLink>
         )}
         {!preview && request.after && (
@@ -145,7 +152,7 @@ function KindResult({ locale, kind, outcome, preview = false, request, retryHref
         )}
         {!preview && page.next && (
           <ButtonLink prefetch={false} variant="primary" href={searchHref(locale, { ...request, after: page.next })}>
-            {kind === "posts" ? archiveText[locale].next : peopleText[locale].next}
+            {kind === "posts" ? archiveText[locale].next : kind === "people" ? peopleText[locale].next : text.nextCommunities}
           </ButtonLink>
         )}
       </div>

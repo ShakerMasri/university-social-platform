@@ -7,6 +7,8 @@ import { digest } from "../../src/server/identity/policy";
 import { commentText } from "../../src/i18n/comments";
 import { paginationText } from "../../src/i18n/pagination";
 import { postText } from "../../src/i18n/posts";
+import { communityText } from "../../src/i18n/communities";
+import { uiText } from "../../src/i18n/ui";
 
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
@@ -233,9 +235,11 @@ for (const kind of ["comments", "posts"] as const) {
         await expect(page.getByText("Private just-published marker", { exact: true })).toBeVisible();
       }
       expect((await post(context.request, `/api/communities/${id}/memberships`, { action: "remove", userId: member })).status()).toBe(200);
-      await page.getByRole("button", { name: kind === "comments" ? commentText.en.more : postText.en.more, exact: true }).scrollIntoViewIfNeeded();
+      await page.getByRole("button", { name: kind === "comments" ? commentText.en.more : communityText.en.morePosts, exact: true }).scrollIntoViewIfNeeded();
       await expect(page.getByRole("article")).toHaveCount(0);
-      await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+      // Comments keep their own alert; the rebuilt community page re-renders as "no access".
+      if (kind === "comments") await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+      else await expect(page.getByRole("heading", { level: 1, name: uiText.en.deniedTitle, exact: true })).toBeVisible();
       await expect(page.getByRole("button", { name: kind === "comments" ? commentText.en.publish : postText.en.publish, exact: true })).toHaveCount(0);
       expect((await page.getByRole("main").innerText()).includes("Private scroll marker")).toBe(false);
       expect((await page.getByRole("main").innerText()).includes("Private just-published marker")).toBe(false);

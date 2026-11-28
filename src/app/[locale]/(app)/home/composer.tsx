@@ -9,6 +9,7 @@ import { onSessionChange } from "@/app/[locale]/session-change";
 import { Avatar } from "@/ui/components/avatar";
 import { ButtonLink } from "@/ui/components/button";
 import type { ChipTone } from "@/ui/components/chip";
+import type { MemberCommunity } from "./member-communities";
 import styles from "./home.module.css";
 
 const typeTone: Record<PostType, ChipTone> = { QUESTION: "question", DISCUSSION: "discussion", RESOURCE: "resource", ANNOUNCEMENT: "announcement" };
@@ -22,7 +23,11 @@ const ComposerForm = lazy(loadForm);
  * communities; Announcement is offered only in communities the viewer
  * created. The posts API is unchanged and checks all of this again.
  */
-export function Composer({ locale, displayName, avatarSeed }: { locale: Locale; displayName: string | null; avatarSeed: string }) {
+export function Composer({ locale, displayName, avatarSeed, community }: {
+  locale: Locale; displayName: string | null; avatarSeed: string;
+  /** On a community page: post only there, with no community picker. */
+  community?: MemberCommunity;
+}) {
   const text = homeText[locale], posts = postText[locale], hydrated = useHydrated();
   const [open, setOpen] = useState(false), [initialType, setInitialType] = useState<PostType>("QUESTION");
   const startRef = useRef<HTMLButtonElement>(null);
@@ -53,7 +58,7 @@ export function Composer({ locale, displayName, avatarSeed }: { locale: Locale; 
       <h2 id="composer-heading" className="ui-visually-hidden">{text.composer}</h2>
       {open
         ? <Suspense fallback={<p role="status" className={styles.composerNote}>{text.loadingCommunities}</p>}>
-          <ComposerForm locale={locale} initialType={initialType} onClose={() => { setOpen(false); requestAnimationFrame(() => startRef.current?.focus()); }} />
+          <ComposerForm locale={locale} initialType={initialType} fixed={community} onClose={() => { setOpen(false); requestAnimationFrame(() => startRef.current?.focus()); }} />
         </Suspense>
         : <>
           <div className={styles.composerStart}>

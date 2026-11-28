@@ -8,12 +8,13 @@ type StateProps = {
   description?: ReactNode;
   /** Buttons or links, such as "Create a community" or "Try again". */
   action?: ReactNode;
-  headingLevel?: 2 | 3 | 4;
+  /** 1 when the state is the whole page (for example "no access"). */
+  headingLevel?: 1 | 2 | 3 | 4;
   icon?: ReactNode;
 };
 
 function StateFrame({ title, description, action, headingLevel = 2, icon, className, role }: StateProps & { className?: string; role?: "alert" | "status" }) {
-  const Heading = (`h${headingLevel}` as "h2" | "h3" | "h4");
+  const Heading = (`h${headingLevel}` as "h1" | "h2" | "h3" | "h4");
   return (
     <div className={classNames(styles.state, className)} role={role}>
       <span className={styles.icon}>{icon}</span>

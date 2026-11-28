@@ -9,6 +9,7 @@ import { postText } from "../../src/i18n/posts";
 import { searchText } from "../../src/i18n/search";
 import { shellText } from "../../src/i18n/shell";
 import { uiText } from "../../src/i18n/ui";
+import { communityText } from "../../src/i18n/communities";
 
 // UI rebuild Stage 1, plan C1: unified search. Results render on the server
 // from the URL, so each case checks what a fresh render shows after access
@@ -362,3 +363,86 @@ for (const locale of ["en", "ar"] as const) {
     await expect(announcement).toHaveText("");
   });
 }
+
+// Stage 2 part (b): the Communities tab (plan C1, owner decision B4). It
+// shows exactly what Discover shows: every community's name and description,
+// never posts, members or counts; private ones cannot be opened.
+const communityResults = (page: Page) => page.locator('[data-search-result="community"]');
+for (const locale of locales) {
+  test(`${locale}: the Communities tab finds communities by name or description exactly as Discover lists them`, async ({ context, browser }) => {
+    await signIn(context, "Community search owner");
+    const marker = `cmty${randomUUID().slice(0, 8)}`, publicName = `Algebra جبر ${marker}`, privateName = `Thesis ${marker}`;
+    const make = async (name: string, description: string, visibility: "PUBLIC" | "PRIVATE") => {
+      const response = await write(context.request, "/api/communities", { name, description, visibility });
+      expect(response.status()).toBe(201); return (await response.json()).id as string;
+    };
+    const open = await make(publicName, "Weekly problem sets", "PUBLIC");
+    const closed = await make(privateName, `Supervision notes ${marker}`, "PRIVATE");
+    const secretPost = `${marker}secretpost`; await post(context.request, closed, secretPost);
+    const reader = await browser.newContext({ baseURL: origin });
+    try {
+      await signIn(reader, "Community reader"); const page = await reader.newPage(), text = searchText[locale], communities = communityText[locale];
+      await page.setViewportSize({ width: 320, height: 900 });
+      // From the Communities page's own search field, by keyboard.
+      await page.goto(`/${locale}/communities`);
+      const field = page.getByRole("searchbox", { name: communities.searchLabel, exact: true });
+      await field.focus(); await page.keyboard.type(marker); await page.keyboard.press("Enter");
+      await expect(page).toHaveURL(`${origin}/${locale}/search?tab=communities&q=${marker}`);
+      await expect(page.getByRole("navigation", { name: text.tabsLabel, exact: true }).getByRole("link", { name: text.communities, exact: true })).toHaveAttribute("aria-current", "page");
+      await expect(communityResults(page)).toHaveCount(2);
+      const publicCard = page.locator(`[data-community-card="${open}"]`), privateCard = page.locator(`[data-community-card="${closed}"]`);
+      await expect(publicCard.getByRole("link", { name: publicName, exact: true })).toHaveAttribute("href", `/${locale}/communities/${open}`);
+      await expect(privateCard.getByRole("heading", { name: privateName, exact: true })).toBeVisible();
+      await expect(privateCard.getByRole("link")).toHaveCount(0);
+      await expect(privateCard.getByText(communities.private, { exact: true })).toBeVisible();
+      await expect(privateCard.getByRole("button", { name: `${communities.request} · ${privateName}`, exact: true })).toBeVisible();
+      await fits(page);
+      // By description too; a private post's title is never searched here.
+      await page.goto(`/${locale}/search?tab=communities&q=${encodeURIComponent(`supervision ${marker}`)}`);
+      await expect(communityResults(page)).toHaveCount(1);
+      await expect(privateCard).toBeVisible();
+      await page.goto(`/${locale}/search?tab=communities&q=${secretPost}`);
+      await expect(communityResults(page)).toHaveCount(0);
+      await expect(page.getByText(text.communitiesEmpty, { exact: true })).toBeVisible();
+      expect((await page.getByRole("main").innerText()).includes(secretPost)).toBe(false);
+      // Discover lists the same private community to the same reader.
+      await page.goto(`/${locale}/communities`);
+      await expect(page.locator(`[data-community-card="${closed}"]`).getByRole("heading", { name: privateName, exact: true })).toBeVisible();
+      // Opening it directly is denied, revealing nothing.
+      await page.goto(`/${locale}/communities/${closed}`);
+      await expect(page.getByRole("heading", { level: 1, name: uiText[locale].deniedTitle, exact: true })).toBeVisible();
+      expect((await page.getByRole("main").innerText()).includes(privateName)).toBe(false);
+      // The All tab has a Communities group; an invalid query explains itself.
+      await page.goto(`/${locale}/search?q=${marker}`);
+      const group = page.getByRole("region", { name: text.communities, exact: true });
+      await expect(group.locator('[data-search-result="community"]')).toHaveCount(2);
+      await page.goto(`/${locale}/search?tab=communities&q=${"x".repeat(81)}`);
+      await expect(page.getByText(text.communitiesInvalid, { exact: true })).toBeVisible();
+      await page.goto(`/${locale}/search?tab=communities`);
+      await expect(page.getByText(text.communitiesPrompt, { exact: true })).toBeVisible();
+    } finally { await reader.close(); }
+  });
+}
+
+test("Communities tab pages with a signed cursor that a changed query or another viewer cannot reuse", async ({ context, browser, page }) => {
+  const ownerId = await signIn(context, "Community pager");
+  const marker = `cpage${randomUUID().slice(0, 8)}`, ids = Array.from({ length: 23 }, () => randomUUID());
+  await fixture(client => client.query('INSERT INTO "Community" (id,"ownerId",name,description,visibility) SELECT id,$2::uuid,\'Page \' || $3 || \' \' || lpad(ordinal::text,2,\'0\'),\'\',\'PUBLIC\' FROM unnest($1::uuid[]) WITH ORDINALITY AS fixture(id, ordinal)', [ids, ownerId, marker]));
+  await page.goto(`/en/search?tab=communities&q=${marker}`);
+  await expect(communityResults(page)).toHaveCount(20);
+  const next = page.getByRole("link", { name: searchText.en.nextCommunities, exact: true });
+  const href = await next.getAttribute("href");
+  await next.click();
+  await expect(communityResults(page)).toHaveCount(3);
+  await expect(page.getByRole("link", { name: searchText.en.firstResults, exact: true })).toBeVisible();
+  const after = new URL(href!, origin).searchParams.get("after")!;
+  await page.goto(`/en/search?tab=communities&q=${marker}x&after=${after}`);
+  await expect(page.getByText(searchText.en.communitiesRestart, { exact: true })).toBeVisible();
+  const other = await browser.newContext({ baseURL: origin });
+  try {
+    await signIn(other, "Other pager"); const otherPage = await other.newPage();
+    await otherPage.goto(`/en/search?tab=communities&q=${marker}&after=${after}`);
+    await expect(otherPage.getByText(searchText.en.communitiesRestart, { exact: true })).toBeVisible();
+    await expect(communityResults(otherPage)).toHaveCount(0);
+  } finally { await other.close(); }
+});

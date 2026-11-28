@@ -23,10 +23,14 @@ type Communities =
   | { status: "session" }
   | { status: "ready"; items: MemberCommunity[] };
 
-export default function ComposerForm({ locale, initialType, onClose }: { locale: Locale; initialType: PostType; onClose: () => void }) {
+/**
+ * `fixed`: post only in this community (a community page). There is no
+ * picker and nothing is loaded; the server still checks every rule.
+ */
+export default function ComposerForm({ locale, initialType, onClose, fixed }: { locale: Locale; initialType: PostType; onClose: () => void; fixed?: MemberCommunity }) {
   const text = homeText[locale], posts = postText[locale], router = useRouter(), hydrated = useHydrated();
-  const [communities, setCommunities] = useState<Communities>({ status: "loading" });
-  const [query, setQuery] = useState(""), [selected, setSelected] = useState("");
+  const [communities, setCommunities] = useState<Communities>(fixed ? { status: "ready", items: [fixed] } : { status: "loading" });
+  const [query, setQuery] = useState(""), [selected, setSelected] = useState(fixed?.id ?? "");
   const [type, setType] = useState<PostType>(initialType);
   const [busy, setBusy] = useState(false), [message, setMessage] = useState("");
   // After a failure whose outcome is unknown (no answer, a server error), the
@@ -60,11 +64,12 @@ export default function ComposerForm({ locale, initialType, onClose }: { locale:
     return fetchCommunities(background);
   }, [fetchCommunities]);
   useEffect(() => {
+    if (fixed) return;
     // The form mounts in its loading state; start the request after this effect.
     let active = true;
     queueMicrotask(() => { if (active) void fetchCommunities(false); });
     return () => { active = false; loading.current?.abort(); loading.current = null; };
-  }, [fetchCommunities]);
+  }, [fetchCommunities, fixed]);
   // Focus the first field once the picker (or the state that replaced it)
   // first appears, and again after a Retry; never while the user is working.
   const focusPending = useRef(true);
@@ -114,7 +119,12 @@ export default function ComposerForm({ locale, initialType, onClose }: { locale:
         // text), and 403/404 mean this community can no longer be used.
         if (response.status === 409) { requestId.current = null; setUncertain(false); }
         if (response.status === 401) { setCommunities({ status: "session" }); return; }
-        if (response.status === 403 || response.status === 404) { setUncertain(false); notify(text.noAccess); void load(true); return; }
+        if (response.status === 403 || response.status === 404) {
+          setUncertain(false);
+          // On a community page, re-render it: the server shows what this viewer may now see.
+          if (fixed) { notify(text.noAccessHere); router.refresh(); } else { notify(text.noAccess); void load(true); }
+          return;
+        }
         notify(response.status === 429 ? posts.rate : response.status === 409 ? posts.conflict : posts.failed);
         return;
       }
@@ -135,13 +145,13 @@ export default function ComposerForm({ locale, initialType, onClose }: { locale:
     const state = communities.status === "failed"
       ? <ErrorState announce headingLevel={3} title={text.communitiesFailed} action={<Button variant="secondary" onClick={() => void load()}>{text.retry}</Button>} />
       : communities.status === "session"
-        ? <ErrorState announce tone="denied" headingLevel={3} title={text.sessionChanged} action={<a href={`/${locale}`}>{text.reload}</a>} />
+        ? <ErrorState announce tone="denied" headingLevel={3} title={text.sessionChanged} action={<a href={fixed ? `/${locale}/communities/${fixed.id}` : `/${locale}`}>{text.reload}</a>} />
         : <div role="status"><p className={styles.composerNote}>{text.noCommunities}</p><p><ButtonLink href={`/${locale}/communities`} prefetch={false}>{text.explore}</ButtonLink></p></div>;
     return <div ref={firstField} className={styles.composerState}>{state}{cancel}</div>;
   }
   return (
     <form className={styles.composerForm} onSubmit={submit} aria-busy={busy}>
-      <div ref={firstField} className={styles.picker}>
+      {!fixed && <div ref={firstField} className={styles.picker}>
         {searchable && <>
           <TextField label={text.findCommunity} hint={text.findCommunityHint} type="search" value={query} autoComplete="off"
             onChange={event => setQuery(event.target.value)} aria-controls={selectId} disabled={!hydrated || uncertain} />
@@ -152,9 +162,11 @@ export default function ComposerForm({ locale, initialType, onClose }: { locale:
         <Select id={selectId} label={text.community} name="community" required value={selected} disabled={!hydrated || busy || uncertain}
           onChange={event => choose(event.target.value)}
           options={[{ value: "", label: text.chooseCommunity }, ...visible.map(item => ({ value: item.id, label: item.visibility === "PRIVATE" ? `${item.name} (${text.privateCommunity})` : item.name }))]} />
-      </div>
+      </div>}
+      <div ref={fixed ? firstField : undefined}>
       <ChoiceChips legend={posts.type} name="type" value={type} onChange={setType}
         options={types.map(value => ({ value, label: posts.types[value], tone: typeTone[value], disabled: !hydrated || busy }))} />
+      </div>
       {community && !community.isOwner && <p className={styles.composerHint}>{text.announcementHint}</p>}
       <TextField label={posts.postTitle} name="title" required dir="auto" maxLength={160} disabled={!hydrated || busy} />
       <TextField label={posts.body} name="body" multiline rows={5} required dir="auto" maxLength={10_000} hint={posts.limits} disabled={!hydrated || busy} />

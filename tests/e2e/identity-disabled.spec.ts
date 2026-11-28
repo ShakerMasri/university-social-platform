@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { communityText } from "../../src/i18n/communities";
 
 test("ordinary startup leaves synthetic identity disabled", async ({ request, page }) => {
   test.skip(process.env.M2_IDENTITY_E2E === "1", "The dedicated owned identity harness is intentionally enabled");
@@ -61,6 +62,7 @@ test("ordinary startup leaves synthetic identity disabled", async ({ request, pa
   expect((await request.post(`/api/communities/${id}/posts/${id}/comments`, { data: {}, headers: { Origin: "http://127.0.0.1:3100" } })).status()).toBe(503);
   expect((await request.post(`/api/communities/${id}/posts`, { data: {}, headers: { Origin: "http://127.0.0.1:3100" } })).status()).toBe(503);
   await page.goto("/ar/communities");
-  await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+  // The rebuilt page shows its failure state (no search, create or list) instead of an alert.
+  await expect(page.getByRole("main").getByRole("heading", { name: communityText.ar.failed, exact: true })).toBeVisible();
   await expect(page.getByRole("textbox")).toHaveCount(0);
 });

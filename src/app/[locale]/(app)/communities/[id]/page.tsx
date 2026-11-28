@@ -3,52 +3,121 @@ import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { isLocale } from "@/i18n/locales";
 import { communityText } from "@/i18n/communities";
+import { uiText } from "@/i18n/ui";
 import { identityDatabase, requireLocalIdentity } from "@/server/identity/local";
 import { sessionCookie } from "@/server/identity/policy";
 import { CommunityError, readCommunity, listMemberships } from "@/server/communities/service";
 import { communityId } from "@/server/communities/policy";
-import { MembershipControls } from "../forms";
 import { listPosts } from "@/server/posts/service";
-import { postText } from "@/i18n/posts";
-import { PostsList } from "./posts-list";
-import { archiveText } from "@/i18n/archive";
+import { reportOperationalFailure } from "@/server/diagnostics";
+import { ButtonLink } from "@/ui/components/button";
+import { ErrorState } from "@/ui/components/state";
+import { Tabs } from "@/ui/components/tabs";
+import { SearchIcon } from "@/ui/icons";
+import { loadViewer } from "@/app/[locale]/shell/viewer";
+import { AccessDenied } from "../../access-denied";
+import { Composer } from "../../home/composer";
+import { RoleBadge, VisibilityBadge } from "../community-card";
+import { MembershipButton } from "../membership-button";
+import { CommunityPosts } from "./community-posts";
+import { MembersView } from "./members-view";
+import styles from "../communities.module.css";
+
 export const dynamic = "force-dynamic";
-export default async function CommunityPage({ params, searchParams }: { params: Promise<{ locale: string; id: string }>; searchParams: Promise<{ after?: string; postAfter?: string }> }) {
+
+type Params = Record<string, string | string[] | undefined>;
+
+/**
+ * A community: its header, then Posts (composer for members, posts for anyone
+ * who may read it) or, for the owner only, Members (`?tab=members`). Older
+ * links keep working: `?postAfter=` pages posts and `?after=` opens the
+ * members view at that page. Every refusal from the server (private, pending,
+ * removed or missing) shows the same "no access" state, revealing nothing.
+ */
+export default async function CommunityPage({ params, searchParams }: { params: Promise<{ locale: string; id: string }>; searchParams: Promise<Params> }) {
   const { locale, id } = await params;
   if (!isLocale(locale)) notFound();
-  const { after, postAfter } = await searchParams;
-  try { communityId(id); if (after !== undefined) communityId(after); if (postAfter !== undefined) communityId(postAfter); } catch { notFound(); }
+  const query = await searchParams;
+  const single = (key: string) => { const value = query[key]; if (Array.isArray(value)) notFound(); return value; };
+  const tab = single("tab"), after = single("after"), postAfter = single("postAfter"), requestsAfter = single("requestsAfter");
+  try { for (const value of [id, after, postAfter, requestsAfter]) if (value !== undefined) communityId(value); } catch { notFound(); }
+  if (tab !== undefined && tab !== "members") redirect(`/${locale}/communities/${id}`);
+  const view = tab === "members" || after !== undefined || requestsAfter !== undefined ? "members" : "posts";
   const text = communityText[locale];
-  let community: Awaited<ReturnType<typeof readCommunity>> | undefined;
+
+  type Outcome = { status: "ok"; community: Awaited<ReturnType<typeof readCommunity>> } | { status: "denied" | "failed" };
+  let outcome = { status: "failed" } as Outcome;
   let posts: Awaited<ReturnType<typeof listPosts>> | undefined;
-  let members: Awaited<ReturnType<typeof listMemberships>> | undefined, status = 503;
+  let requests: Awaited<ReturnType<typeof listMemberships>> | undefined, members: typeof requests;
   try {
     const { context } = requireLocalIdentity(await headers()), db = identityDatabase(context), token = (await cookies()).get(sessionCookie)?.value;
-    community = await readCommunity(db, token, id);
-    posts = await listPosts(db, token, id, postAfter);
-    if (community.isOwner) members = await listMemberships(db, token, id, after);
-  } catch (error) { community = undefined; if (error instanceof CommunityError) status = error.status; }
-  if (status === 401) redirect(`/${locale}/signin`);
-  return <>
-    <p><Link href={`/${locale}/communities`}>{text.back}</Link></p>
-    {!community ? <><h1>{text.title}</h1><p role="alert">{status === 404 ? text.unavailable : status === 403 ? text.profileRequired : text.failed}</p></> : <>
-      <div className="page-heading"><h1><bdi>{community.name}</bdi></h1><p dir="auto" className="community-description">{community.description}</p>
-      <p className="card-meta"><span className="badge">{community.visibility === "PUBLIC" ? text.public : text.private}</span>{community.isOwner ? text.owner : community.membership === "MEMBER" ? text.joined : ""}</p></div>
-      <p>{text.space}</p>
-      <p><Link prefetch={false} href={`/${locale}/search?tab=posts&community=${id}`}>{archiveText[locale].scoped}</Link></p>
-      {posts && <section aria-labelledby="posts-heading"><h2 id="posts-heading">{postText[locale].title}</h2>
-        <PostsList key={`${id}:${postAfter ?? ""}`} locale={locale} communityId={id} initial={posts} />
-        <noscript>{posts.next && <p><Link prefetch={false} href={`/${locale}/communities/${id}?postAfter=${posts.next}`}>{postText[locale].next}</Link></p>}</noscript>
-      </section>}
-      {!community.isOwner && <MembershipControls locale={locale} id={id} visibility={community.visibility} membership={community.membership} actions={community.membership ? ["leave"] : ["join"]} />}
-      {members && <section aria-labelledby="members-heading"><h2 id="members-heading">{text.members}</h2>
-        {members.items.length === 0 ? <p>{text.noMembers}</p> : <ul className="community-list">{members.items.map((member) => <li key={member.userId} className="community-card">
-          <p><bdi>{member.displayName ?? text.joined}</bdi> · {member.isOwner ? text.owner : member.status === "PENDING" ? text.pending : text.joined}</p>
-          <p>{text.userId}: <bdi dir="ltr">{member.userId}</bdi></p>
-          {!member.isOwner && <MembershipControls locale={locale} id={id} userId={member.userId} membership={member.status} actions={member.status === "PENDING" ? ["approve", "remove"] : ["remove"]} />}
-        </li>)}</ul>}
-        {members.next && <p><Link prefetch={false} href={`/${locale}/communities/${id}?after=${members.next}`}>{text.next}</Link></p>}
-      </section>}
-    </>}
-  </>;
+    const community = await readCommunity(db, token, id);
+    if (view === "members") {
+      // Owner only, checked again by the server for each list.
+      if (!community.isOwner) throw new CommunityError(403);
+      [requests, members] = await Promise.all([
+        listMemberships(db, token, id, requestsAfter, "PENDING"),
+        listMemberships(db, token, id, after, "MEMBER"),
+      ]);
+    } else posts = await listPosts(db, token, id, postAfter);
+    outcome = { status: "ok", community };
+  } catch (error) {
+    if (error instanceof CommunityError) {
+      if (error.status === 401) redirect(`/${locale}/signin`);
+      outcome = { status: error.status === 403 || error.status === 404 ? "denied" : "failed" };
+    } else reportOperationalFailure("community.page.failed");
+  }
+
+  if (outcome.status !== "ok") {
+    if (outcome.status === "denied") return <div className={styles.page}><AccessDenied locale={locale} /></div>;
+    return (
+      <div className={styles.page}>
+        <h1 className={styles.heading}>{text.title}</h1>
+        <ErrorState title={text.failed} action={<a href={`/${locale}/communities/${id}`}>{uiText[locale].retry}</a>} />
+      </div>
+    );
+  }
+  const { community } = outcome;
+  const viewer = view === "posts" && community.membership === "MEMBER" ? await loadViewer() : undefined;
+  return (
+    <div className={styles.page}>
+      <p><Link href={`/${locale}/communities`} prefetch={false}>{text.back}</Link></p>
+      <header className={styles.communityHeader}>
+        <h1 className={styles.heading}><bdi>{community.name}</bdi></h1>
+        <div className={styles.badges}>
+          <VisibilityBadge locale={locale} visibility={community.visibility} />
+          <RoleBadge locale={locale} item={community} />
+        </div>
+        {community.description && <p dir="auto" className={styles.description}>{community.description}</p>}
+        <div className={styles.cardActions}>
+          {!community.isOwner && (
+            <MembershipButton locale={locale} communityId={id} visibility={community.visibility}
+              action={community.membership ? "leave" : "join"} pending={community.membership === "PENDING"} />
+          )}
+          <ButtonLink href={`/${locale}/search?tab=posts&community=${id}`} prefetch={false} size="compact" icon={<SearchIcon size={16} />}>{text.searchIn}</ButtonLink>
+        </div>
+      </header>
+
+      {community.isOwner && (
+        <Tabs label={text.sectionsLabel} prefetch={false} pendingLabel={text.loadingPage} items={[
+          { href: `/${locale}/communities/${id}`, label: text.postsTab, current: view === "posts" },
+          { href: `/${locale}/communities/${id}?tab=members`, label: text.membersTab, current: view === "members" },
+        ]} />
+      )}
+
+      {view === "members" && requests && members
+        ? <MembersView locale={locale} communityId={id} requests={requests} members={members} requestsAfter={requestsAfter} membersAfter={after} />
+        : posts && (
+          <section className={styles.posts} aria-labelledby="posts-heading">
+            <h2 id="posts-heading" className="ui-visually-hidden">{text.postsTab}</h2>
+            {viewer?.state === "verified"
+              ? <Composer key={id} locale={locale} displayName={viewer.displayName} avatarSeed={viewer.avatarSeed}
+                community={{ id, name: community.name, visibility: community.visibility, isOwner: community.isOwner }} />
+              : community.membership !== "MEMBER" && <p className={styles.note}>{text.joinToPost}</p>}
+            <CommunityPosts key={`${id}:${postAfter ?? ""}`} locale={locale} communityId={id} initial={posts} />
+            <noscript>{posts.next && <p><Link prefetch={false} href={`/${locale}/communities/${id}?postAfter=${posts.next}`}>{text.morePosts}</Link></p>}</noscript>
+          </section>
+        )}
+    </div>
+  );
 }

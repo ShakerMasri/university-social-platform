@@ -1,6 +1,6 @@
 # UI rebuild — "Clear Campus"
 
-Status: Stage 0 done (2026-11-26); Stage 1 done (2026-11-27, `1cd7eb2`); header count fixes done (2026-11-28, `370567f`); Stage 2 part (c) done (2026-11-28, `2653bc6`, follow-up `30968b7`, pushed), follow-up review P3s, source check and build step done (2026-11-28, session 6, `45cd9fb`, pushed); part (b) next · Branch: feat/ui-redesign · Milestone: UI rebuild (after M5-04 closure)
+Status: Stage 0 done (2026-11-26); Stage 1 done (2026-11-27, `1cd7eb2`); header count fixes done (2026-11-28, `370567f`); Stage 2 part (c) done (2026-11-28, `2653bc6`, follow-up `30968b7`, pushed), follow-up review P3s, source check and build step done (2026-11-28, session 6, `45cd9fb`, pushed); part (b) built and checked, not yet reviewed or committed (session 7) · Branch: feat/ui-redesign · Milestone: UI rebuild (after M5-04 closure)
 
 ## Goal
 
@@ -399,6 +399,47 @@ Each stage is one checkpoint: review, then commit on `feat/ui-redesign`. Main is
   - Composer: community picker of the viewer's MEMBER communities, four type chips, title, body, resource link. Announcement only in communities the viewer created (the server rule is unchanged). Without a display name the composer asks for one first. Retries never create a duplicate. The picker is searchable when the list is long.
   - New read-only server function and route for the viewer's communities (owner: "Only list communities where I'm currently a member, never pending ones, and only my own data"), capped at 500, with whether the viewer created each one. Reused later by the nav and the "N new" counts.
   - Side panel on wide screens: latest 5 notifications and "See all", with loading, empty and error states; a stack of cards. Not loaded while hidden on narrow screens; loaded if the window is later widened. Opening an item lowers the header count only when the server marked it read.
+- **Part (b) plan, approved 2026-11-28 with the owner's answers to B1–B5 (recorded at the end of this list; they override the items above where they differ):**
+  - **Shared pieces:**
+    - `CommunityCard`: name, description excerpt, visibility badge (lock icon for private), the viewer's role (Owner / Member / Requested), an Open link only when the viewer may read the page (public, member or owner, as today), and the membership button (Join / Request to join / Leave / Cancel request). Used by the Communities page and the search Communities tab, so "N new" can be added to it in part (a) without rework.
+    - `MembershipButton` (rebuilt `MembershipControls`): same API and server rules; a polite status message after each change, focus kept on the button that now shows the new state; 429 and failure messages in EN/AR.
+    - `AccessDenied` state with the approved EN/AR text and a link back to Communities. Reused on post pages in Stage 3.
+  - **Communities page (`/communities`, `?after=` kept):**
+    - Heading, a community search field that submits to `/search?tab=communities&q=`, and a "Create community" button.
+    - "Your communities": the viewer's MEMBER communities from the existing `listMemberCommunities` (sorted by name for the locale, first 20 shown with "Show all"; no new query). Pending requests are not listed here; they appear in Discover marked "Requested".
+    - "Discover": the existing discovery list as `CommunityCard`s, 20 per page with the existing `after` link. Order: see B3.
+    - Create: see B1. The form keeps the existing validation and limits text, disables while sending, never creates two communities on a double click, moves focus to its message on failure, and opens the new community on success. Without a display name the button is replaced by "Add your name first" (same as the Home composer).
+    - States: loading skeleton, empty discovery, error with retry, profile required. Anonymous visitors go to sign-in (unchanged).
+  - **Community page (`/communities/[id]`):**
+    - Header card: name, description (line breaks kept), visibility, the viewer's role, the membership button (not for the owner), and "Search in this community" (`/search?tab=posts&community=<id>`).
+    - Posts view: the Home composer reused with this community fixed (no picker; Announcement only for the creator, as today; same retry key and 409 handling), then `PostSummaryCard`s through the existing `CursorList` and posts API (no "in <community>" line). Non-members of a public community see the posts and a "Join to post" note. The old `post-form.tsx` and `posts-list.tsx` are deleted; the old `post-card.tsx` stays for the post page until Stage 3.
+    - Members view (owner only): see B2. Each row shows the initials avatar, name (or "No display name"), role, and the user ID as secondary text, so profileless and same-named users stay distinguishable (an existing security test). Approve / Reject / Remove keep their accessible names including the user ID.
+    - Existing links keep working: `?postAfter=` pages posts, `?after=` opens the members view at that page.
+    - Denied: when the server refuses the community (private and not a member, pending request, removed, or not found), the page shows `AccessDenied` and nothing about the community. A malformed ID gives the 404 page (unchanged). The 404 and private cases look the same, so existence is not revealed.
+    - Built so part (a) can mark the visit after the posts list loads, without restructuring.
+  - **Search Communities tab (C1):**
+    - Server: `searchCommunities(db, token, input, cursorKey)` in `src/server/communities/search.ts`: parameterized SQL matching every term in the normalized name + description (the archive's normalization), returning only the discovery projection (id, name, description, visibility, the viewer's role and membership; never posts, members or counts). 20 per page ordered by normalized name then id, with a signed cursor bound to the viewer and the terms (the archive's pattern). Own `community-search` budget (30 per 15 minutes), 3-second statement timeout. Input: 2–80 characters, up to 8 words, same character rules as the archive.
+    - Page: `searchTabs` gains `communities`; the All tab gains a Communities group (top 5, "See all communities"); the tab gets its prompt, empty, invalid, rate and error states, and the pending announcement. An All search now costs three budget attempts (already listed under Risks). API route: see B4.
+  - **Tests (rewritten in this part, every security case kept):**
+    - Before deleting old tests, list the security cases of `communities.spec.ts` and the community-page parts of `posts.spec.ts` and `identity.spec.ts` in the progress log and map each to its new test (as done for Stage 1).
+    - Unit: community search input; search URL building for the new tab; members view selection from the URL.
+    - Database: community search normalization (Arabic marks and tatweel, Latin case), pagination and cursor tampering, a private community found by name only with none of its posts, a removed member's view of it, budget 429, statement timeout set; the B2 filter if approved.
+    - Browser (EN/AR, keyboard): create public and private; join, leave, request, cancel; owner approves, rejects and removes; direct link after removal and while pending shows the denied text with no name or description; a non-member never sees private posts; Communities tab results, "See all", denied on opening a private result; stored HTML stays inert; the announced text of membership and create messages in both languages (in place of manual screen-reader checks, owner 2026-11-28).
+  - **Checks:** lint, typecheck, unit; `db:test` and the new database tests; rewritten `communities`, `posts` and `identity` suites; `test:e2e:shell` (search); `test:e2e:feed` and the controlled-clock feed component suite (the shared post card and composer change); client JS sizes for both community routes against the baseline; the logical-properties and contrast checks. Plus the owner's pre-commit items: the full identity suite and an EN/AR × light/dark look at the 409 message.
+  - **Not in part (b):** "N new" counts and visit marking, and the "My communities" list in the navigation (part (a), see B5); post page, comments and votes (Stage 3); editing or deleting communities (out of scope).
+  - **Decisions for the owner:**
+    - B1. Create community in a dialog on the Communities page (recommended; no new route) or on a new page `/communities/new` (a route change).
+    - B2. Owner's members view: add a read-only status filter to the existing members list so pending requests are listed first, under "Requests", then "Members" (recommended; same owner check, a small server change), or keep one mixed list as today. Either way the view is a `?tab=members` tab next to Posts on the community page.
+    - B3. Discover order: today it is by random ID (community IDs are UUIDv4), which looks shuffled. Recommended: newest first using the existing `(createdAt, id)` index, with the `after` link format unchanged (a small server read change). Alternative: keep the current order.
+    - B4. Community search runs only inside the `/search` page, with no new public API route (recommended; less surface, add one when a client needs it). The plan summary listed a community search API; this would drop it.
+    - B5. Build the navigation's "My communities" list in part (a), together with the counts (recommended), rather than now without counts.
+  - **Owner answers (2026-11-28):**
+    - B1: no dialog. A dedicated page `/communities/new`, linked from a "Create community" button on the Communities page; works without JavaScript for reading, with validation errors in place, Back, 320px and 400% zoom. Checked 2026-11-28: the old UI had no create URL (the form was inline on `/communities`, reached by an in-page `#create-heading` link), so there is nothing to redirect.
+    - B2: yes. The filter checks on the server that the viewer is the owner; non-owners and non-members get the denied state and never see the request list or any count. Browser tests: the owner sees pending requests first; a member who is not the owner is denied; a non-member is denied; a requester who is approved or rejected leaves the pending list.
+    - B3: yes, newest first with id as the tie-break. Discover keeps today's visibility rules exactly: nothing is listed or revealed that is not listed today.
+    - B4: yes, no API route. The Communities tab uses exactly Discover's visibility rules. Requested test: a private community a user cannot see never appears in search for them, by name or by description (see the open question in the session 7 log: today Discover lists every community to every signed-in user).
+    - B5: yes, the nav list waits for part (a). **Where "N new" goes:** `CommunityCard` reserves a slot after the role badge in its header row (an optional `newCount` prop, rendered only when given), and the nav list in part (a) uses the same `MemberCommunity` data from `listMemberCommunities`, extended with the count; no layout or data reshaping needed.
+    - Also: old community URLs (`/communities?after=`, `/communities/[id]?after=` and `?postAfter=`) and every notification link keep working; there are no membership notifications today (kinds: announcement, comment, upvote, all linking to posts). The "no access" page uses the approved text unchanged.
 - Steps:
   - Home feed tabs and composer (decisions 1 and 6), keeping the existing feed scheduler and session revalidation behavior.
   - Communities list, discover and create; community page with membership and requests.
@@ -458,7 +499,8 @@ Each stage is one checkpoint: review, then commit on `feat/ui-redesign`. Main is
   - Automated accessibility scan, if the owner approves a dev dependency such as axe; otherwise a manual WCAG 2.2 AA checklist.
   - Manual EN/AR × light/dark × 320/768/1360 pass.
   - Header count after a lost open response (review P3-c, owner decision 2026-11-28): after a failed notification open, fetch the unread count directly so the header corrects itself (a same-value `router.refresh()` does not). Add a browser test with a response dropped after the server commits.
-  - Keyboard-only and NVDA pass by the owner.
+  - Keyboard-only pass by the owner.
+  - **Screen-reader batch (owner decision 2026-11-28):** one manual NVDA pass in EN and AR covering every stage's announcements at once (tab loading on Home and search, composer and membership messages, notifications, messages, and anything added later), instead of per-stage manual checks. Until then each stage covers its announcements with browser tests that assert the announced text in both languages.
   - Small usability test with real participants. Record methods and results; never invent them.
 - Checks to run: the full CI gate plus all `test:e2e:*` suites.
 - Done when: AC 1–10 are evidenced, and the gaps found are fixed or recorded.
@@ -469,11 +511,11 @@ Stage 1 deleted the harness CSS (`globals.css`). The owner approved keeping [leg
 
 | Rule | Why it is needed now | Last users | Remove in |
 | --- | --- | --- | --- |
-| `.visually-hidden` | Screen-reader-only text | communities forms, vote control | Stage 3 |
-| `.community-description` (pre-wrap) | Keeps the line breaks people typed | communities, posts, comments, message thread | Stage 5 |
+| `.visually-hidden` | Screen-reader-only text | vote control (communities forms removed in Stage 2 part (b)) | Stage 3 |
+| `.community-description` (pre-wrap) | Keeps the line breaks people typed | post page card, comments, message thread | Stage 5 |
 | `.message-scroll` | The message history is a scroll region | message thread | Stage 5 |
-| Form controls `max-inline-size: 100%` in `#main-content` | Reflow at 320px and 400% zoom | communities, post and comment forms, message composer, notification preferences | Stage 5 |
-| `.community-list` (no bullets) | List reading | communities, posts, comments, feed, messages, notifications | Stage 6 |
+| Form controls `max-inline-size: 100%` in `#main-content` | Reflow at 320px and 400% zoom | comment forms, message composer, notification preferences | Stage 5 |
+| `.community-list` (no bullets) | List reading | comments, messages, notifications | Stage 6 |
 | `.comment-replies` | Replies stay visibly nested | comment thread | Stage 3 |
 | Discussion controls: `.content-actions`, `.vote-control`, `.action-icon`, `.text-action`, `.comment-action`, `.comment-composer`, `.composer-actions` | 36px targets (WCAG 2.5.8) and the compact composers approved 2026-11-03 | post card, comment card and form, vote control | Stage 3 |
 | ~~`.archive-excerpt`~~ | — | none since `/search` | Removed in Stage 1 |
@@ -543,11 +585,57 @@ On sign-in and verify, +9.0 KiB is the theme and language switches, plus the new
 - **Search budgets:** an All-tab search costs three budget attempts; a single tab costs one. Monitor this; revisit if users hit limits.
 - **Read-marker backfill** runs over every conversation. It is cheap on local synthetic data. Re-measure before any deployment migration.
 - **Fonts:** self-hosting adds about 200–400 KB of woff2. Mitigation: subset to Latin and Arabic, limit to weights 400/500/600/700, and load Arabic only when needed if measurement shows it matters.
+- **Open item for M6 (real deployment), owner 2026-11-28:** decide whether to offer a "hidden" community type that does not appear in Discover or search. Not built now; today every signed-in user can find every community by name and description.
 - **Mockup and approved decisions differ:** the nav drops People, Archive and Assistant (decisions 4 and 12), the side panel has no assistant card, and avatars have no pictures (decision 9). These follow the decisions, not the mockup.
 
 ## Progress log
 
 Newest first; filled by /handoff and /review-checkpoint.
+
+### 2026-11-28 — Session 7 — Announcement tests and Stage 2 part (b) plan
+- **State:** in progress · branch `feat/ui-redesign` at `67da564` (clean at start; `origin/main` unchanged after fetch) · uncommitted: two browser test files and this plan.
+- **Owner decisions (2026-11-28):** write the part (b) plan; keep running `npm run test:e2e:feed` repeatedly instead of changing the focus config; replace the per-stage manual screen-reader check with browser tests asserting the announced text in EN and AR, and move manual NVDA to one batch in Stage 8 (recorded there).
+- **Done:** the search tab and Home feed tab loading tests now run in both EN and AR (each existed in one language only). Test-only change.
+- **Checks:** `npm run lint`, `npm run typecheck` -> passed; `npm run test:e2e:shell` -> 50 passed, 1 skipped (the new EN search test included); `npm run test:e2e:feed` -> 31/31 (both Home tests included). Unit tests not rerun (no source change).
+- **Pre-commit items for part (b) now:** full `test:e2e:identity`; EN/AR × light/dark look at the 409 message; repeated feed runs if a feed failure reappears. The NVDA item moved to Stage 8.
+- **Owner answers B1–B5 (2026-11-28):** recorded in the part (b) plan. The announcement test commit `4adc7be` was pushed as asked.
+- **Part (b) security case inventory (before rewriting `communities.spec.ts`; each old case → its new test):**
+  - Empty discovery EN/AR → same test name (the "empty" group greps it), now also "Your communities" empty.
+  - Public read, keyboard join/leave EN/AR → same, plus the announced text (polite toast region) and focus kept on the button.
+  - Keyboard private creation, request, owner approval/removal, direct-link denial, language switch, RTL → same flow through `/communities/new` and the members view; denial now asserts the approved "no access" text and that the name and description are absent; still checks API 404/403 before approval, while pending and after removal, and that the member cannot approve/remove the owner.
+  - Create loading, failure focus, bounded validation → on the create page: in-place field error with focus and `aria-invalid`, busy state, failure message focused, and a second click/Enter while sending makes no second request.
+  - HTTP boundaries; malformed membership actions; creation at membership 500; forged actor headers; fabricated/altered/logged-out cookies → kept verbatim (API and redirect cases; no UI selectors).
+  - Owner distinguishes two profileless users and two identical names at 360px → same, in the members view (requests list, then members list); every action's accessible name still includes the user id.
+  - Onboarding before/after the first profile save → same, plus the create page's "add a name first" state; "Create community" is now a link to `/communities/new`.
+  - Adversarial: owning another community grants nothing across outsider/pending/member/removed → same API assertions; every members-view URL (`?after=`, `?tab=members`) is now denied in every state, including member (owner decision B2), with no owner id or pending name in the HTML; the plain page is readable only as a member.
+  - Stored HTML/script inert → same, on the community page and in Discover; the "no `main svg`" check became "no `img`, `script`, `[onerror]` or `[onload]` in main", because the new page has its own SVG icons.
+  - New: Discover newest first and older `?after=` links; members view (pending first; member, non-member and approved requester denied on every members-view URL; approved and rejected requesters leave the list; unknown tab redirects); failed and rate-limited membership changes announced as errors.
+  - Other suites: `posts.spec.ts` (creation now through the reused composer with no picker; "Join to post" note; title links and "Load more posts" in pagination), `comments.spec.ts` (community posts after removal now end on the "no access" page instead of an alert), `discussion-actions.spec.ts` (the community card's comments icon is gone until Stage 3's replies action, so the entry test opens the post by its title; the jump to `#comments-heading` is not covered until then), `shell.spec.ts` (the header search landmark is selected inside the banner, since Communities has its own labelled search).
+- **Built (part (b), uncommitted):**
+  - Server: Discover newest first (`createdAt` desc, id tie-break; the `after` link is still a community id, an unknown one gives 404); `listMemberships` takes an optional `PENDING`/`MEMBER` filter after the same owner check; `searchCommunities` (`src/server/communities/search.ts`, input rules in `search-policy.ts`) with Discover's exact projection, the archive's normalization (now shared in `src/server/archive/search-sql.ts`), name order, signed cursor, `community-search` budget and 3 s statement timeout. No API route.
+  - Pages: Communities (search field, Create link, Your communities, Discover), `/communities/new`, the community page (header, Posts with the reused Home composer fixed to the community, owner-only Members tab), the shared `CommunityCard`, `MembershipButton` (results announced through the shell's toast regions) and `AccessDenied` (approved text, byte-checked against this plan). Search gains the Communities tab and an All-tab group. Old `forms.tsx`, `post-form.tsx` and `posts-list.tsx` deleted; `post-card.tsx` stays for the post page.
+  - `PostSummaryCard` is now focusable (`tabIndex=-1`) so "Load more" can move focus to the first new post, as the old card allowed.
+  - With identity unavailable, the Communities page shows only its failure state (no search or create).
+- **Checks (final state):**
+  - `npm run lint`, `npm run typecheck` -> passed; `npm test` -> 552 passed, 1 skipped (new: community search input and cursor)
+  - `npm run db:test` -> 186 passed, 18 skipped (new: Discover order and unknown cursor; members filter and owner-only refusal; search projection, folding, no post content, Discover parity, membership changes; paging and cursor binding; the 30-per-15-minutes budget). Statement timeout not tested directly.
+  - `npm run test:e2e:identity` (all groups) -> empty 1, main 213 passed + 2 skipped, archive 23, messaging 40, feed 31. Three earlier runs failed on selectors for the new pages and two test races (reading the page before the streamed content arrived); all fixed in the tests.
+  - `npm run test:e2e:shell` -> 53 passed, 1 skipped; `npm run test:e2e:feed` -> 31/31; controlled-clock feed component suite -> 40/40; `npm run test:e2e` -> 18/18
+  - Client JS (gzip): Home 160.3 (unchanged); `/communities` 155.1 (baseline 138.6; +12.7 is the Stage 1 shell, the rest is the search form and membership buttons); `/communities/[id]` 163.4 (Stage 1: 157.1; +6.3 for the collapsed composer, the post list and its pager, and the membership button); `/communities/new` 157.0 (new; the create form).
+  - Not done: the owner's EN/AR × light/dark look at the "earlier post" message; a visual look at the new pages in both themes; NVDA (moved to Stage 8); `db:review` (no migration in this part).
+- **B4 test, owner answer (2026-11-28):** keep today's rule (signed-in users can find every community by name and description; signed-out visitors get none) and accept the replacement test. Added browser tests: signed-out visitors are sent to sign-in from Communities, the create page, both community pages, the members view and both search tabs, with no community name or description in the page, and the APIs answer 401; a non-member and a pending requester opening a private community get the "no access" state with no post title or body, member name or id, requester, section tabs or composer, and the posts and members APIs refuse them. Note: today that page shows only the "no access" text (no name, description or request button); requesting is done from Discover or search. M6 item recorded under Risks.
+- **After the owner's answers (2026-11-28):** added the signed-out and private-content tests above; a screenshot tour of the new pages (`USP_VISUAL_TOUR=1 npm run test:e2e:shell`, written to the gitignored `.cache/screenshots/communities-part-b/`, 72 images: 9 views in light/dark × EN/AR × desktop/320px, including the "earlier post" message from a mocked 409); fixed author and member names in the other script aligning to the far edge (grid items now `justify-self: start`; the post card part comes from part (c)). A stale manifest entry for a disposable test database left by the interrupted earlier run blocked the database tools; the database did not exist, so the entry was removed after backing up the manifest (`.cache/m1b/manifest.backup-2026-11-28-stale-test-record.json`).
+- **Checks after these changes:** `npm run lint`, `npm run typecheck` -> passed; `npm run test:e2e:identity` -> empty 1, main 216 passed + 3 skipped, archive 23, messaging 40, feed 31; controlled-clock feed component suite -> 40/40; shell suite with the tour -> 55 passed.
+- **Review (`checkpoint-reviewer`, 2026-11-28, uncommitted scope):** no P1, no P2, 6 P3 (recorded, not fixed; owner rule: only P1/P2 block the commit). The reviewer ran lint, typecheck and unit tests (passed; 552 passed, 1 skipped), checked the four "no access" strings byte for byte, and confirmed every refusal path shows the denied state without community data, the owner-only members list, and the search projection, cursor, budget and timeout; no database or browser suites.
+  - P3-1 (open): the same community in "Your communities" and Discover gives two cards with the same heading id (`community-title-<id>`). Fix: an id prefix per section. Matters once part (a) adds counts to one copy.
+  - P3-2 (open): a stale or foreign `?postAfter=` on a readable community shows "no access" (the posts read returns 404). Fix: redirect to the plain community URL in that case.
+  - P3-3 (open): focus falls to the page body when a refresh turns the page into "no access" (leaving a private community from its header); in the fixed-community composer, the "can no longer post" message unmounts with the composer. Fix: focus the denied heading; use the shell toast in fixed mode.
+  - P3-4 (open): after a server error or timeout, the fixed-community composer shows the Home wording about the community choice being locked; there is no picker there. Fix: a fixed-mode variant.
+  - P3-5 (open): tests not covering the statement timeout (no precedent), the All tab's "See all matching communities" link, stored markup on the search Communities tab, and a unit test for the members-view URL selection (browser tests cover it).
+  - P3-6 (open): the comment on the 80-character query limit gives a wrong reason (descriptions are searched too).
+  - Residual: no visual or zoom check by eye yet (owner's look pending); community creation has no retry key in the unchanged API, so a timeout after a committed create can lead to a second community on retry (not new); community search scans every community per query (bounded by timeout and budget, not measured at scale); with identity disabled, community pages log a fixed failure event per visit; All-tab searches use three budgets.
+- **Commit:** `feat(ui): rebuild communities pages, add the create page and community search` (owner: commit and push when no P1/P2).
+- **Next step:** owner answers the B4 question and looks at the "earlier post" message; then `/review-checkpoint`, commit and push; then part (a).
 
 ### 2026-11-28 — Session 6 — Follow-up review P3-1 to P3-3, source check and build step
 - **State:** done · branch `feat/ui-redesign` at `45cd9fb`, pushed · uncommitted: this handoff's edits to this plan and `docs/project-brief.md` · commits: `c69d32b` fix(ui): announce search tab loading and clarify the post conflict message; `0905036` chore: require valid UTF-8 in the source check and build before browser suites; `8bd9506` docs(plan): record search tab, conflict message and build step reviews; `45cd9fb` chore: refuse browser-suite rebuilds while a local server is running · `origin/main` had not moved (fetched at the start).

@@ -155,10 +155,13 @@ for (const locale of ["en", "ar"] as const) {
         }
         await page.goto(`/${locale}/communities`);
         await expectZoomMeasurement(page, baseline, factor);
-        await expect(page.locator("#community-name")).toBeEnabled();
+        // "Create community" opens its own page (owner decision B1); keyboard focus on its first field must stay visible.
         await page.getByRole("link", { name: communityText[locale].create, exact: true }).click();
-        await expect(page.locator("#create-heading")).toBeFocused();
-        await page.keyboard.press("Tab");
+        await expect(page.getByRole("heading", { level: 1, name: communityText[locale].createTitle, exact: true })).toBeVisible();
+        await expectZoomMeasurement(page, baseline, factor);
+        await expectPageFits(page);
+        await expect(page.locator("#community-name")).toBeEnabled();
+        await page.locator("#community-name").focus(); await page.keyboard.press("Shift+Tab"); await page.keyboard.press("Tab");
         await expect(page.locator("#community-name")).toBeFocused();
         const focus = await page.locator("#community-name").evaluate(element => {
           const box = element.getBoundingClientRect(), style = getComputedStyle(element);

@@ -4,7 +4,7 @@ import type { Locale } from "@/i18n/locales";
 // the server validates every value again through the archive and People
 // policies before any search runs.
 
-export const searchTabs = ["all", "posts", "people"] as const; // Communities: Stage 2.
+export const searchTabs = ["all", "posts", "people", "communities"] as const;
 export type SearchTab = (typeof searchTabs)[number];
 /** Results per kind on the All tab; the full lists are on the kind's own tab. */
 export const allTabPreviewSize = 5;
@@ -40,7 +40,7 @@ export function readSearchRequest(params: RawParams): SearchRequest {
   return request;
 }
 
-/** A /search link. Filters and the cursor belong to the Posts tab only, the cursor to People too. */
+/** A /search link. Filters belong to the Posts tab only; the cursor to every tab but All. */
 export function searchHref(locale: Locale, target: { tab: SearchTab; query?: string; community?: string; type?: string; after?: string }) {
   const params = new URLSearchParams();
   if (target.tab !== "all") params.set("tab", target.tab);

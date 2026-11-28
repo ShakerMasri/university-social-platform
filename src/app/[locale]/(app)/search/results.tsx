@@ -10,6 +10,7 @@ import { Avatar } from "@/ui/components/avatar";
 import { Badge } from "@/ui/components/badge";
 import { ButtonLink } from "@/ui/components/button";
 import { EmptyState, ErrorState } from "@/ui/components/state";
+import { CommunityCard, type CommunitySummary } from "../communities/community-card";
 import type { SearchFailure } from "./search-data";
 import styles from "./search.module.css";
 
@@ -18,6 +19,8 @@ export type PostResult = {
   createdAt: Date; authorName: string | null; excerpt: string; commentId: string | null;
 };
 export type PersonResult = { id: string; displayName: string };
+export type CommunityResult = CommunitySummary;
+export type SearchKind = "posts" | "people" | "communities";
 
 const typeTone = { QUESTION: "question", DISCUSSION: "discussion", RESOURCE: "resource", ANNOUNCEMENT: "announcement" } as const;
 const isPostType = (value: string): value is PostType => (postTypes as readonly string[]).includes(value);
@@ -67,11 +70,31 @@ export function PeopleResultList({ locale, items, headingLevel = 3 }: { locale: 
   );
 }
 
+/** Matching communities, as on Communities: the same card, membership button and visibility. */
+export function CommunityResultList({ locale, items, headingLevel = 3 }: { locale: Locale; items: readonly CommunityResult[]; headingLevel?: 3 | 4 }) {
+  return (
+    <ul className={styles.list}>
+      {items.map((item) => <li key={item.id} data-search-result="community"><CommunityCard locale={locale} item={item} headingLevel={headingLevel} /></li>)}
+    </ul>
+  );
+}
+
 /** Why one kind shows no results. Other kinds on the page are unaffected. */
 export function KindFailure({ locale, kind, failure, paged, retryHref, headingLevel = 3 }: {
-  locale: Locale; kind: "posts" | "people"; failure: SearchFailure; paged: boolean; retryHref: string; headingLevel?: 3 | 4;
+  locale: Locale; kind: SearchKind; failure: SearchFailure; paged: boolean; retryHref: string; headingLevel?: 3 | 4;
 }) {
   const search = searchText[locale];
+  if (kind === "communities") {
+    if (failure === "invalid") return <p className={styles.notice} role="status">{paged ? search.communitiesRestart : search.communitiesInvalid}</p>;
+    if (failure === "unavailable") return <ErrorState tone="denied" headingLevel={headingLevel} title={search.communitiesUnavailable} />;
+    return (
+      <ErrorState
+        headingLevel={headingLevel}
+        title={failure === "rate" ? search.communitiesRate : search.communitiesFailed}
+        action={failure === "failed" ? <ButtonLink href={retryHref} prefetch={false}>{uiText[locale].retry}</ButtonLink> : undefined}
+      />
+    );
+  }
   const text = kind === "posts" ? archiveText[locale] : peopleText[locale];
   if (failure === "invalid") {
     // A cursor from an old or foreign link is "start a new search", not a typo.
@@ -88,7 +111,8 @@ export function KindFailure({ locale, kind, failure, paged, retryHref, headingLe
   );
 }
 
-export function KindEmpty({ locale, kind, headingLevel = 3 }: { locale: Locale; kind: "posts" | "people"; headingLevel?: 3 | 4 }) {
+export function KindEmpty({ locale, kind, headingLevel = 3 }: { locale: Locale; kind: SearchKind; headingLevel?: 3 | 4 }) {
+  if (kind === "communities") return <EmptyState headingLevel={headingLevel} title={searchText[locale].communitiesEmpty} />;
   if (kind === "posts") return <EmptyState headingLevel={headingLevel} title={archiveText[locale].empty} />;
   return (
     <EmptyState

@@ -5,6 +5,8 @@ import { archiveCommunities, searchArchive } from "@/server/archive/service";
 import { peopleInput } from "@/server/profiles/policy";
 import { searchPeople } from "@/server/profiles/service";
 import { CommunityError } from "@/server/communities/service";
+import { communitySearchInput } from "@/server/communities/search-policy";
+import { searchCommunities } from "@/server/communities/search";
 import { communityId } from "@/server/communities/policy";
 import { InputError } from "@/server/communities/http";
 import { reportOperationalFailure } from "@/server/diagnostics";
@@ -58,6 +60,15 @@ export function peopleSearch(context: SearchContext, request: SearchRequest) {
   let input: ReturnType<typeof peopleInput>;
   try { input = peopleInput(params); } catch { return Promise.resolve<Outcome<never>>({ status: "invalid" }); }
   return attempt(() => searchPeople(context.db, context.token, input, context.cursorKey));
+}
+
+export function communitySearch(context: SearchContext, request: SearchRequest) {
+  if (request.duplicate) return Promise.resolve<Outcome<never>>({ status: "invalid" });
+  const params = new URLSearchParams({ q: request.query });
+  if (request.after && request.tab === "communities") params.set("after", request.after);
+  let input: ReturnType<typeof communitySearchInput>;
+  try { input = communitySearchInput(params); } catch { return Promise.resolve<Outcome<never>>({ status: "invalid" }); }
+  return attempt(() => searchCommunities(context.db, context.token, input, context.cursorKey));
 }
 
 /** Communities the viewer can search in, for the Posts tab filter. */

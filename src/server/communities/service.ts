@@ -8,6 +8,7 @@ export class CommunityError extends Error {
   constructor(public readonly status: 401 | 403 | 404 | 409 | 429) { super("Community operation unavailable"); }
 }
 type Transaction = Prisma.TransactionClient;
+export type MembershipStatusFilter = "PENDING" | "MEMBER";
 async function actor(tx: Transaction, token: unknown, requireProfile = false) {
   const access = await sessionInTransaction(tx, token);
   if (!access) throw new CommunityError(401);
@@ -61,9 +62,18 @@ export function createCommunity(db: PrismaClient, token: unknown, input: Record<
 export function discoverCommunities(db: PrismaClient, token: unknown, cursor?: unknown) {
   const after = cursor === undefined ? undefined : communityId(cursor);
   return authorized(db, token, async (tx, userId) => {
+    // Newest first, id as the tie-break (owner decision B3, 2026-11-28). The
+    // cursor stays a community id; its creation time is read here. Every
+    // community is listed, exactly as before; only the order changed.
+    let where: Prisma.CommunityWhereInput | undefined;
+    if (after) {
+      const anchor = await tx.community.findUnique({ where: { id: after }, select: { createdAt: true } });
+      if (!anchor) throw new CommunityError(404);
+      where = { OR: [{ createdAt: { lt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { lt: after } }] };
+    }
     // Only the approved discovery projection; never member counts or identities.
-    const rows = await tx.community.findMany({ where: after ? { id: { gt: after } } : undefined,
-      orderBy: { id: "asc" }, take: communityPageSize + 1,
+    const rows = await tx.community.findMany({ where,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: communityPageSize + 1,
       select: { id: true, name: true, description: true, visibility: true, ownerId: true,
         memberships: { where: { userId }, select: { status: true } } } });
     const items = rows.slice(0, communityPageSize).map(({ ownerId, memberships, ...community }) => ({ ...community,
@@ -101,12 +111,18 @@ export function readCommunity(db: PrismaClient, token: unknown, value: unknown) 
   });
 }
 
-export function listMemberships(db: PrismaClient, token: unknown, value: unknown, cursor?: unknown) {
+/**
+ * The owner's view of members and join requests. Only the community's owner
+ * may read it (checked here, under the community lock); `status` narrows it to
+ * pending requests or approved members (owner decision B2, 2026-11-28).
+ */
+export function listMemberships(db: PrismaClient, token: unknown, value: unknown, cursor?: unknown, status?: MembershipStatusFilter) {
   const id = communityId(value), after = cursor === undefined ? undefined : communityId(cursor);
+  if (status !== undefined && status !== "PENDING" && status !== "MEMBER") throw new Error("Invalid membership status");
   return authorized(db, token, async (tx, userId) => {
     const community = await lockedCommunity(tx, id, false);
     if (community.ownerId !== userId) throw new CommunityError(403);
-    const rows = await tx.communityMembership.findMany({ where: { communityId: id, ...(after ? { userId: { gt: after } } : {}) },
+    const rows = await tx.communityMembership.findMany({ where: { communityId: id, ...(status ? { status } : {}), ...(after ? { userId: { gt: after } } : {}) },
       orderBy: { userId: "asc" }, take: communityPageSize + 1,
       select: { userId: true, status: true, user: { select: { profile: { select: { displayName: true } } } } } });
     const items = rows.slice(0, communityPageSize).map((row) => ({ userId: row.userId, status: row.status,

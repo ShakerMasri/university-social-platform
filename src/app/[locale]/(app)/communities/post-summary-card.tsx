@@ -32,7 +32,7 @@ export function PostSummaryCard({ locale, post, community, note }: {
   const titleId = `post-title-${post.id}`;
   const href = `/${locale}/communities/${post.communityId}/posts/${post.id}`;
   return (
-    <article className={styles.card} id={`post-${post.id}`} aria-labelledby={titleId}>
+    <article className={styles.card} id={`post-${post.id}`} aria-labelledby={titleId} tabIndex={-1}>
       {note && <p className={styles.note}>{note}</p>}
       <div className={styles.header}>
         {/* No author id is sent with posts, so the name picks the color. */}

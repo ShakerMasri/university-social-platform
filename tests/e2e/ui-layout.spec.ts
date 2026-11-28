@@ -96,7 +96,8 @@ for (const locale of ["en", "ar"] as const) {
     for (const width of [320, 360, 768, 1280]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(directory);
-      await expect(page.getByRole("heading", { name: name, exact: true })).toBeVisible();
+      // The owner sees it under "Your communities" too; check the Discover card.
+      await expect(page.getByRole("region", { name: communityText[locale].discover, exact: true }).getByRole("heading", { name: name, exact: true })).toBeVisible();
       // Desktop shows the main navigation and phones the bottom bar; only the visible one is in the accessibility tree.
       const navigation = page.getByRole("navigation", { name: new RegExp(`^(?:${shellText[locale].navigation}|${shellText[locale].mobileNavigation})$`) });
       await expect(navigation).toHaveCount(1);
@@ -105,7 +106,9 @@ for (const locale of ["en", "ar"] as const) {
       const createLink = page.getByRole("link", { name: communityText[locale].create, exact: true });
       await createLink.focus();
       await page.keyboard.press("Enter");
-      await expect(page.locator("#create-heading")).toBeFocused();
+      await expect(page).toHaveURL(new RegExp(`/${locale}/communities/new$`));
+      await expect(page.getByRole("heading", { level: 1, name: communityText[locale].createTitle, exact: true })).toBeVisible();
+      await expectReflow(page);
       await page.goto(`/${locale}/communities/${id}/posts/${postId}`);
       await page.getByRole("button", { name: replyText[locale].show, exact: true }).click();
       await expect(page.getByText("نعم، نبدأ بحالة بسيطة. Let's start with a small example.", { exact: true })).toBeVisible();

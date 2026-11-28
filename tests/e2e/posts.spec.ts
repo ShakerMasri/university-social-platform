@@ -7,6 +7,8 @@ import { digest } from "../../src/server/identity/policy";
 import { postText } from "../../src/i18n/posts";
 import { postTypes } from "../../src/server/posts/policy";
 import { paginationText } from "../../src/i18n/pagination";
+import { communityText } from "../../src/i18n/communities";
+import { homeText } from "../../src/i18n/home";
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
 const origin = "http://127.0.0.1:3100";
@@ -42,7 +44,12 @@ for (const locale of ["en", "ar"] as const) {
     for (const type of postTypes) {
       await page.goto(`/${locale}/communities/${id}`);
       const title = `${type} عربي 😀`;
-      await page.getByLabel(text.type, { exact: true }).selectOption(type);
+      // The community page reuses the Home composer with this community fixed (no picker).
+      const start = page.getByRole("button", { name: homeText[locale].startPost, exact: true });
+      await expect(start).toBeEnabled(); await start.focus(); await page.keyboard.press("Enter");
+      await expect(page.getByLabel(homeText[locale].community, { exact: true })).toHaveCount(0);
+      const choice = page.getByRole("radio", { name: text.types[type], exact: true }); await choice.focus(); await page.keyboard.press("Space");
+      await expect(choice).toBeChecked();
       await page.getByLabel(text.postTitle, { exact: true }).fill(title);
       await page.getByLabel(text.body, { exact: true }).fill("محتوى English\nSecond line");
       if (type === "RESOURCE") await page.getByLabel(text.link, { exact: true }).fill("https://example.test/lecture");
@@ -108,8 +115,10 @@ test("posts: public reads do not grant publishing; profileless members and ordin
     expect((await post(other.request, `/api/communities/${id}/memberships`, { action: "join" })).status()).toBe(200);
     expect((await post(other.request, path, input())).status()).toBe(403);
     const page = await other.newPage(); await page.goto(`/en/communities/${id}`);
-    await expect(page.getByText(postText.en.joinHint, { exact: true })).toBeVisible();
+    // A member without a display name is asked for one before posting.
+    await expect(page.getByText(homeText.en.needName, { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: postText.en.publish, exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: homeText.en.startPost, exact: true })).toHaveCount(0);
     for (const method of ["PATCH", "DELETE"]) expect((await context.request.fetch(`${path}/${postId}`, { method, headers: { Origin: origin }, data: { body: "Overwrite" } })).status()).toBe(405);
     expect((await context.request.get(`${path}/${postId}`)).status()).toBe(200);
     expect((await post(context.request, path, input({ body: "x".repeat(70000) }))).status()).toBe(400);
@@ -172,21 +181,22 @@ test("posts: browser pagination follows scoped cursors without losing or duplica
   await fixture(client => client.query('INSERT INTO "Post" (id,"communityId","authorId",type,title,body) SELECT id,$2::uuid,$3::uuid,\'QUESTION\',\'Page entry\',\'Synthetic page text\' FROM unnest($1::uuid[]) id', [ids, id, ownerId]));
   await page.goto(`/en/communities/${id}`);
   await expect(page.getByRole("article")).toHaveCount(20);
-  const first = await page.getByRole("article").getByRole("link", { name: postText.en.open, exact: true }).evaluateAll(links => links.map(link => link.getAttribute("href")));
+  const titles = () => page.getByRole("article").getByRole("heading").getByRole("link").evaluateAll(links => links.map(link => link.getAttribute("href")));
+  const first = await titles();
   const initialUrl = page.url();
-  await page.getByRole("button", { name: postText.en.more, exact: true }).scrollIntoViewIfNeeded();
+  await page.getByRole("button", { name: communityText.en.morePosts, exact: true }).scrollIntoViewIfNeeded();
   await expect(page.getByRole("article")).toHaveCount(23);
-  const all = await page.getByRole("article").getByRole("link", { name: postText.en.open, exact: true }).evaluateAll(links => links.map(link => link.getAttribute("href")));
+  const all = await titles();
   expect(all.slice(0, 20)).toEqual(first);
   expect(new Set(all).size).toBe(23);
   expect(all.map(href => href!.split("/").at(-1))).toEqual(ids.sort().reverse());
   expect(page.url()).toBe(initialUrl);
-  await expect(page.getByRole("button", { name: postText.en.more, exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: communityText.en.morePosts, exact: true })).toHaveCount(0);
 });
 
 for (const locale of ["en", "ar"] as const) {
   test(`${locale}: post pagination supports keyboard fallback and retry without IntersectionObserver`, async ({ context, page }) => {
-    const ownerId = await signIn(context, "Pagination author"), id = await space(context), text = postText[locale], paging = paginationText[locale];
+    const ownerId = await signIn(context, "Pagination author"), id = await space(context), text = { more: communityText[locale].morePosts }, paging = paginationText[locale];
     const ids = Array.from({ length: 23 }, () => randomUUID());
     await fixture(client => client.query('INSERT INTO "Post" (id,"communityId","authorId",type,title,body) SELECT id,$2::uuid,$3::uuid,\'QUESTION\',\'Page entry\',\'Synthetic page text\' FROM unnest($1::uuid[]) id', [ids, id, ownerId]));
     await page.addInitScript(() => { Reflect.deleteProperty(window, "IntersectionObserver"); });
