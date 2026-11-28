@@ -1,6 +1,6 @@
 # UI rebuild — "Clear Campus"
 
-Status: Stage 0 done (2026-11-26); Stage 1 done (2026-11-27, `1cd7eb2`); header count fixes done (2026-11-28, `370567f`); Stage 2 part (c) done (2026-11-28, `2653bc6`, follow-up `30968b7`, pushed), follow-up review P3s, source check and build step done (2026-11-28, session 6, `45cd9fb`, pushed); part (b) built and checked, not yet reviewed or committed (session 7) · Branch: feat/ui-redesign · Milestone: UI rebuild (after M5-04 closure)
+Status: Stage 0 done (2026-11-26); Stage 1 done (2026-11-27, `1cd7eb2`); header count fixes done (2026-11-28, `370567f`); Stage 2 part (c) done (2026-11-28, `2653bc6`, follow-up `30968b7`, pushed), follow-up review P3s, source check and build step done (2026-11-28, session 6, `45cd9fb`, pushed); part (b) done (2026-11-29, session 7, `4361a85` and `fbd5bda`, pushed); part (a) next · Branch: feat/ui-redesign · Milestone: UI rebuild (after M5-04 closure)
 
 ## Goal
 
@@ -502,6 +502,7 @@ Each stage is one checkpoint: review, then commit on `feat/ui-redesign`. Main is
   - Known limitation (owner, 2026-11-29): creating a community has no retry key and no unique name rule (checked: the schema has none), so if a create request times out after the server saved it, retrying makes a second community. Decide here whether to add a retry key to the create API (a server change); the create page itself is unchanged until then.
   - Keyboard-only pass by the owner.
   - **Screen-reader batch (owner decision 2026-11-28):** one manual NVDA pass in EN and AR covering every stage's announcements at once (tab loading on Home and search, composer and membership messages, notifications, messages, and anything added later), instead of per-stage manual checks. Until then each stage covers its announcements with browser tests that assert the announced text in both languages.
+  - Fix in the same batch (owner, 2026-11-29; recorded, not fixed, after the part (b) follow-up review): focus after "Request to join" on the "no access" summary (focus the summary heading through `focusAfter`); the fixed-community composer's refusal announced twice, and its focus loss when the page stays readable; a browser test for that composer refusal (toast and focus) in EN and AR.
   - Small usability test with real participants. Record methods and results; never invent them.
 - Checks to run: the full CI gate plus all `test:e2e:*` suites.
 - Done when: AC 1–10 are evidenced, and the gaps found are fixed or recorded.
@@ -592,6 +593,29 @@ On sign-in and verify, +9.0 KiB is the theme and language switches, plus the new
 ## Progress log
 
 Newest first; filled by /handoff and /review-checkpoint.
+
+### 2026-11-29 — Session 7 — Handoff: Stage 2 part (b) done
+- **State:** done · branch `feat/ui-redesign` at `fbd5bda`, pushed · uncommitted: this handoff's edits to this plan (including the Stage 8 batch addition) and `docs/project-brief.md`.
+- **Done (details in the two Session 7 entries below):** `4adc7be` announcement tests in EN and AR; `4361a85` Communities, create page, community page with the owner's Members view, the "no access" state, the search Communities tab, Discover newest first, `searchCommunities`; `fbd5bda` a private community's summary under "no access" on its own URL, Discover's query shared with that summary, and the six P3 fixes from the first review.
+- **Decisions (owner, 2026-11-28/29):** B1–B5 as recorded in the part (b) plan; "keep today's rule: signed-in users can find any community by name and description"; the summary on the community's own URL only, with the approved text unchanged; "P3 findings after a review get recorded, not fixed in another loop"; the three P3s from the follow-up review go into the Stage 8 accessibility batch; a "hidden" community type is an M6 decision.
+- **Notes accepted by the owner (2026-11-29):**
+  - Post URLs contain the community id, so removing `/posts/<id>` leads to the community's summary. Acceptable: signed-in users can already find every community's name in Discover.
+  - A temporary database error while reading the summary shows the generic failure state instead of the plain "no access" page. Acceptable: it fails closed.
+- **Checks (final state, run this session):**
+  - `npm run lint`, `npm run typecheck` -> passed
+  - `npm test` -> 555 passed, 1 skipped
+  - `npm run db:test` -> 188 passed, 18 skipped
+  - `npm run test:e2e:identity` -> empty 1, main 223 passed + 3 skipped, archive 24, messaging 40, feed 31 (after the last code change)
+  - `npm run test:e2e:shell` with `USP_VISUAL_TOUR=1` -> 56 passed (80 screenshots in `.cache/screenshots/communities-part-b/`)
+  - `npm run test:e2e:feed` -> 31/31; controlled-clock feed component suite -> 40/40; `npm run test:e2e` -> 18/18; `npm run test:e2e:zoom` -> 2/2 (these four before the shared-query change, which touched only the server read)
+  - Reviews: part (b) no P1/P2, 6 P3 (fixed in `fbd5bda`); follow-up no P1/P2, 3 P3 (moved to Stage 8)
+  - not run: NVDA (Stage 8), non-Chromium browsers, `db:review` (no migration)
+- **Open issues / risks:**
+  - The owner's visual check of the screenshots and of the "earlier post" message is still pending.
+  - Stage 8: three accessibility P3s (focus after "Request to join", composer refusal announced twice and focus loss, its missing test); create retry can make a second community (no retry key or unique name).
+  - M6: decide on a "hidden" community type.
+  - Local state: a stale manifest entry for a disposable test database (left by an interrupted run; the database did not exist) was removed on 2026-11-28 after backing up `.cache/m1b/manifest.json`.
+- **Next step:** new session: `/pickup ui-redesign`, then plan Stage 2 part (a) (`CommunityVisit` migration, "N new" counts per C4 with the owner's rules, the navigation's "My communities" list using `listMemberCommunities` and the reserved `newCount` slot in `CommunityCard`) and show the plan before editing.
 
 ### 2026-11-28 — Session 7 — Announcement tests and Stage 2 part (b) plan
 - **State:** in progress · branch `feat/ui-redesign` at `67da564` (clean at start; `origin/main` unchanged after fetch) · uncommitted: two browser test files and this plan.
