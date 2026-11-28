@@ -10,6 +10,8 @@ import { Button, ButtonLink } from "@/ui/components/button";
 import { ChoiceChips, type ChipTone } from "@/ui/components/chip";
 import { Select, TextField } from "@/ui/components/field";
 import { ErrorState } from "@/ui/components/state";
+import { useToast } from "@/ui/components/toast";
+import { markFocusRecovery } from "../focus-recovery";
 import { filterCommunities, memberCommunitiesResponse, pickerSearchThreshold, sortCommunities, type MemberCommunity } from "./member-communities";
 import styles from "./home.module.css";
 
@@ -28,7 +30,7 @@ type Communities =
  * picker and nothing is loaded; the server still checks every rule.
  */
 export default function ComposerForm({ locale, initialType, onClose, fixed }: { locale: Locale; initialType: PostType; onClose: () => void; fixed?: MemberCommunity }) {
-  const text = homeText[locale], posts = postText[locale], router = useRouter(), hydrated = useHydrated();
+  const text = homeText[locale], posts = postText[locale], router = useRouter(), hydrated = useHydrated(), toast = useToast();
   const [communities, setCommunities] = useState<Communities>(fixed ? { status: "ready", items: [fixed] } : { status: "loading" });
   const [query, setQuery] = useState(""), [selected, setSelected] = useState(fixed?.id ?? "");
   const [type, setType] = useState<PostType>(initialType);
@@ -111,7 +113,7 @@ export default function ComposerForm({ locale, initialType, onClose, fixed }: { 
     try {
       const response = await fetch(`/api/communities/${community.id}/posts`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), cache: "no-store", signal: AbortSignal.timeout(requestTimeoutMs) });
       if (!response.ok) {
-        if (response.status >= 500) { setUncertain(true); notify(text.uncertain); return; }
+        if (response.status >= 500) { setUncertain(true); notify(fixed ? text.uncertainHere : text.uncertain); return; }
         // A refusal of this request says nothing about an earlier one whose
         // outcome was unknown (the rate budget, for one, is checked before
         // the retry key), so the lock stays. Two answers end it: 409 means
@@ -122,18 +124,20 @@ export default function ComposerForm({ locale, initialType, onClose, fixed }: { 
         if (response.status === 403 || response.status === 404) {
           setUncertain(false);
           // On a community page, re-render it: the server shows what this viewer may now see.
-          if (fixed) { notify(text.noAccessHere); router.refresh(); } else { notify(text.noAccess); void load(true); }
+          // The refreshed page may no longer show this form, so the message also goes to the shell's toast.
+          if (fixed) { notify(text.noAccessHere); toast.notify(text.noAccessHere, "error"); markFocusRecovery(); router.refresh(); }
+          else { notify(text.noAccess); void load(true); }
           return;
         }
         notify(response.status === 429 ? posts.rate : response.status === 409 ? posts.conflict : posts.failed);
         return;
       }
       const result = await response.json() as { id?: unknown };
-      if (typeof result.id !== "string" || !/^[0-9a-f-]{36}$/i.test(result.id)) { setUncertain(true); notify(text.uncertain); return; }
+      if (typeof result.id !== "string" || !/^[0-9a-f-]{36}$/i.test(result.id)) { setUncertain(true); notify(fixed ? text.uncertainHere : text.uncertain); return; }
       // Keep the retry key until unmount: a second click during navigation
       // must resolve to this post, not create a duplicate.
       router.push(`/${locale}/communities/${community.id}/posts/${result.id}`);
-    } catch { setUncertain(true); notify(text.uncertain); }
+    } catch { setUncertain(true); notify(fixed ? text.uncertainHere : text.uncertain); }
     finally { setBusy(false); }
   }
 

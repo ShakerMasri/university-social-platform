@@ -338,8 +338,9 @@ test("visual tour of the communities pages for review", async ({ context, browse
   const folder = resolve(".cache/screenshots/communities-part-b");
   mkdirSync(folder, { recursive: true });
   const member = await browser.newContext({ baseURL: origin }), outsider = await browser.newContext({ baseURL: origin });
+  const stranger = await browser.newContext({ baseURL: origin }); // a non-member who has not requested
   try {
-    await signIn(context, "سارة Sara"); await signIn(member, "Omar عمر"); await signIn(outsider, "Lina لينا");
+    await signIn(context, "سارة Sara"); await signIn(member, "Omar عمر"); await signIn(outsider, "Lina لينا"); await signIn(stranger, "Nadia نادية");
     const create = async (name: string, description: string, visibility: "PUBLIC" | "PRIVATE") => {
       const response = await write(context, "/api/communities", { name, description, visibility });
       expect(response.status()).toBe(201); return (await response.json() as { id: string }).id;
@@ -353,18 +354,20 @@ test("visual tour of the communities pages for review", async ({ context, browse
     }
     expect((await write(member, `/api/communities/${open}/memberships`, { action: "join" })).status()).toBe(200);
     expect((await write(outsider, `/api/communities/${closed}/memberships`, { action: "join" })).status()).toBe(200);
-    const ownerPage = await context.newPage(), memberPage = await member.newPage(), outsiderPage = await outsider.newPage();
+    const ownerPage = await context.newPage(), memberPage = await member.newPage(), outsiderPage = await outsider.newPage(), strangerPage = await stranger.newPage();
     const shoot = async (page: Page, name: string, url: string, ready: (page: Page) => Promise<void>) => {
       await page.goto(url); await ready(page);
+      // Controls are disabled until the page is interactive; capture them as people use them.
+      await page.waitForLoadState("networkidle");
       await page.screenshot({ path: join(folder, `${name}.png`), fullPage: true });
     };
     const heading = (text: string) => async (page: Page) => { await expect(page.getByRole("heading", { level: 1, name: text })).toBeVisible(); };
     for (const theme of ["light", "dark"] as const) {
-      for (const item of [context, member, outsider]) await item.addCookies([{ name: "theme", value: theme, url: origin, sameSite: "Lax" }]);
+      for (const item of [context, member, outsider, stranger]) await item.addCookies([{ name: "theme", value: theme, url: origin, sameSite: "Lax" }]);
       for (const locale of locales) {
         const text = communityText[locale];
         for (const [label, width] of [["desktop", 1360], ["320px", 320]] as const) {
-          for (const page of [ownerPage, memberPage, outsiderPage]) await page.setViewportSize({ width, height: 900 });
+          for (const page of [ownerPage, memberPage, outsiderPage, strangerPage]) await page.setViewportSize({ width, height: 900 });
           const suffix = `${theme}-${locale}-${label}`;
           await shoot(ownerPage, `01-communities-${suffix}`, `/${locale}/communities`, heading(text.title));
           await shoot(ownerPage, `02-create-${suffix}`, `/${locale}/communities/new`, heading(text.createTitle));
@@ -373,6 +376,9 @@ test("visual tour of the communities pages for review", async ({ context, browse
           await shoot(memberPage, `05-community-member-${suffix}`, `/${locale}/communities/${open}`, heading(`Algebra 101 · جبر ${tag}`));
           await shoot(outsiderPage, `06-community-non-member-${suffix}`, `/${locale}/communities/${open}`, heading(`Algebra 101 · جبر ${tag}`));
           await shoot(outsiderPage, `07-no-access-${suffix}`, `/${locale}/communities/${closed}`, heading(uiText[locale].deniedTitle));
+          await shoot(strangerPage, `07b-no-access-request-to-join-${suffix}`, `/${locale}/communities/${closed}`, async page => {
+            await expect(page.locator("[data-denied-summary]").getByRole("button", { name: text.request, exact: true })).toBeEnabled();
+          });
           await shoot(outsiderPage, `08-search-communities-${suffix}`, `/${locale}/search?tab=communities&q=${tag}`, async page => { await expect(page.locator('[data-search-result="community"]')).toHaveCount(2); });
           // The composer's "earlier post" message (a 409 answer), on the community page.
           await ownerPage.goto(`/${locale}/communities/${open}`);
@@ -388,5 +394,5 @@ test("visual tour of the communities pages for review", async ({ context, browse
         }
       }
     }
-  } finally { await member.close(); await outsider.close(); }
+  } finally { await member.close(); await outsider.close(); await stranger.close(); }
 });

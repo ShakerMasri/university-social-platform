@@ -92,7 +92,7 @@ export default async function Communities({ params, searchParams }: { params: Pr
           : listing.items.length === 0
             ? <EmptyState title={text.discoverEmpty} description={after ? undefined : text.discoverEmptyHint} />
             : <ul className={styles.list}>
-              {listing.items.map((item) => <li key={item.id}><CommunityCard locale={locale} item={item} /></li>)}
+              {listing.items.map((item) => <li key={item.id}><CommunityCard locale={locale} item={item} idPrefix="discover" /></li>)}
             </ul>}
         {listing && (after || listing.next) && (
           <div className={styles.pager}>
@@ -109,7 +109,7 @@ function YourCommunities({ locale, loaded }: { locale: Locale; loaded: Loaded<{ 
   const text = communityText[locale];
   const summary = (item: MemberCommunity): CommunitySummary => ({ ...item, description: "", membership: "MEMBER" });
   const items = loaded.status === "ok" ? sortCommunities(loaded.value.items, locale) : [];
-  const card = (item: MemberCommunity) => <li key={item.id}><CommunityCard locale={locale} item={summary(item)} showActions={false} /></li>;
+  const card = (item: MemberCommunity) => <li key={item.id}><CommunityCard locale={locale} item={summary(item)} showActions={false} idPrefix="yours" /></li>;
   return (
     <section className={styles.section} aria-labelledby="yours-heading">
       <h2 id="yours-heading" className={styles.sectionHeading}>{text.yours}</h2>

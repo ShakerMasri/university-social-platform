@@ -5,7 +5,7 @@ import { communityId } from "./policy.ts";
 
 /** Results per page on the search Communities tab. */
 export const communitySearchPageSize = 20;
-/** Names are at most 80 characters, so a longer query could never match one alone. */
+/** The approved query limit for community search (plan C1, part (b)). */
 export const communityQueryMaximum = 80;
 export type CommunitySearchInput = { query: string; terms: string[]; after?: string };
 

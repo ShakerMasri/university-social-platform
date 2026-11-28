@@ -4,6 +4,7 @@ import { Client } from "pg";
 import { communityText } from "../../src/i18n/communities";
 import { identityText } from "../../src/i18n/identity";
 import { homeText } from "../../src/i18n/home";
+import { postText } from "../../src/i18n/posts";
 import { uiText } from "../../src/i18n/ui";
 import { shellText } from "../../src/i18n/shell";
 import { assertDatabaseIdentity, databaseUrl, readManifest } from "../../tools/database/targets";
@@ -48,6 +49,26 @@ async function community(context: BrowserContext, name: string, visibility: "PUB
   const created = await post(context.request, "/api/communities", { name, description, visibility });
   expect(created.status()).toBe(201);
   return (await created.json() as { id: string }).id;
+}
+/**
+ * "no access" on a private community's own URL: the unchanged text, then only
+ * Discover's name and description and either "Request to join" or "Request pending".
+ */
+async function expectDeniedSummary(page: Page, locale: "en" | "ar", name: string, description: string, state: "request" | "pending") {
+  const text = communityText[locale];
+  await expect(denied(page, locale)).toBeVisible();
+  await expect(page.getByText(uiText[locale].deniedBody, { exact: true })).toBeVisible();
+  const summary = page.locator("[data-denied-summary]");
+  await expect(summary.getByRole("heading", { level: 2, name, exact: true })).toBeVisible();
+  await expect(summary.getByText(description, { exact: true })).toBeVisible();
+  await expect(summary.getByRole("button", { name: text.request, exact: true })).toHaveCount(state === "request" ? 1 : 0);
+  await expect(summary.getByText(text.pending, { exact: true })).toHaveCount(state === "pending" ? 1 : 0);
+  // The approved text comes first, unchanged; the summary follows it.
+  const order = await page.locator("[data-access-denied]").evaluate(node => {
+    const heading = node.querySelector("h1"), section = node.querySelector("[data-denied-summary]");
+    return Boolean(heading && section && heading.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+  expect(order).toBe(true);
 }
 async function expectDenied(page: Page, locale: "en" | "ar", hidden: string[]) {
   await expect(denied(page, locale)).toBeVisible();
@@ -107,7 +128,7 @@ for (const locale of ["en", "ar"] as const) {
     const other = await browser.newContext({ baseURL: origin }), otherPage = await other.newPage();
     try {
       const otherId = await signIn(other, "عضو Member"); await otherPage.goto(`/${locale}/communities/${id}`);
-      await expectDenied(otherPage, locale, [title, description]);
+      await expectDeniedSummary(otherPage, locale, title, description, "request");
       expect((await other.request.get(`/api/communities/${id}`)).status()).toBe(404);
       expect((await other.request.get(`/api/communities/${id}/memberships`)).status()).toBe(403);
       await otherPage.goto(`/${locale}/communities`);
@@ -121,7 +142,7 @@ for (const locale of ["en", "ar"] as const) {
       await expect(listed.getByRole("button", { name: `${text.cancel} · ${title}`, exact: true })).toBeFocused();
       expect((await other.request.get(`/api/communities/${id}`)).status()).toBe(404);
       await otherPage.goto(`/${locale}/communities/${id}`);
-      await expectDenied(otherPage, locale, [title, description]);
+      await expectDeniedSummary(otherPage, locale, title, description, "pending");
       // The owner approves from the members view.
       await page.goto(`/${locale}/communities/${id}?tab=members`);
       const approve = memberRow(page, "requests", otherId).getByRole("button", { name: `${text.approve} · ${text.userId}: ${otherId}`, exact: true });
@@ -147,7 +168,7 @@ for (const locale of ["en", "ar"] as const) {
       await expect(status(page, target.removedDone)).toHaveCount(1);
       await expect(page.locator("#members-heading")).toBeFocused();
       await expect.poll(async () => (await other.request.get(`/api/communities/${id}`)).status()).toBe(404);
-      await otherPage.reload(); await expectDenied(otherPage, locale, [title, description]);
+      await otherPage.reload(); await expectDeniedSummary(otherPage, locale, title, description, "request");
     } finally { await other.close(); }
   });
 
@@ -378,8 +399,21 @@ for (const locale of ["en", "ar"] as const) {
       expect((await post(memberContext.request, `/api/communities/${id}/memberships`, { action: "join" })).status()).toBe(200);
       expect((await post(context.request, `/api/communities/${id}/memberships`, { action: "approve", userId: memberId })).status()).toBe(200);
       expect((await post(requesterContext.request, `/api/communities/${id}/memberships`, { action: "join" })).status()).toBe(200);
+      const postId = (await created.json() as { id: string }).id, description = `Private content description ${marker}`;
       for (const [viewer, own] of [[outsiderContext, null], [requesterContext, requesterName]] as const) {
         const page = await viewer.newPage();
+        // The community's own URL adds Discover's summary below "no access".
+        await page.goto(`/${locale}/communities/${id}`);
+        await expectDeniedSummary(page, locale, name, description, own ? "pending" : "request");
+        // Post and notification URLs inside it never reveal which community they belong to.
+        for (const path of [`/${locale}/communities/${id}/posts/${postId}`, `/${locale}/communities/${id}/posts/${postId}?notification=${randomUUID()}`]) {
+          const response = await page.goto(path);
+          await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+          const html = await response!.text();
+          expect([name, description, postTitle, postBody].some(value => html.includes(value))).toBe(false);
+          await expect(page.locator("[data-denied-summary]")).toHaveCount(0);
+          await expect(page.getByRole("button", { name: communityText[locale].request, exact: true })).toHaveCount(0);
+        }
         for (const path of [`/${locale}/communities/${id}`, `/${locale}/communities/${id}?tab=members`]) {
           const response = await page.goto(path);
           await expect(denied(page, locale)).toBeVisible();
@@ -389,6 +423,11 @@ for (const locale of ["en", "ar"] as const) {
           const secrets = [postTitle, postBody, memberName, memberId, requesterId, ...(own ? [] : [requesterName])];
           expect(secrets.some(value => html.includes(value))).toBe(false);
           expect(await page.locator("main article, main [data-member-row], main [data-members-section]").count()).toBe(0);
+          // Members-view URLs stay plain: no name, description or button there.
+          if (path.endsWith("?tab=members")) {
+            await expect(page.locator("[data-denied-summary]")).toHaveCount(0);
+            expect([name, description].some(value => html.includes(value))).toBe(false);
+          }
           await expect(page.getByRole("navigation", { name: communityText[locale].sectionsLabel })).toHaveCount(0);
           await expect(page.getByRole("button", { name: homeText[locale].startPost, exact: true })).toHaveCount(0);
         }
@@ -398,6 +437,77 @@ for (const locale of ["en", "ar"] as const) {
     } finally { for (const item of contexts) await item.close(); }
   });
 }
+
+for (const locale of ["en", "ar"] as const) {
+  test(`${locale}: a non-member requests access from the "no access" page, and a member who leaves lands on its heading`, async ({ context, browser }) => {
+    const text = communityText[locale];
+    await signIn(context, "Summary owner");
+    const marker = randomUUID().slice(0, 8), name = `Summary private ${marker}`, description = `Summary description ${marker}`;
+    const id = await community(context, name, "PRIVATE", description);
+    const [outsider, member] = await Promise.all([browser.newContext({ baseURL: origin }), browser.newContext({ baseURL: origin })]);
+    try {
+      await signIn(outsider, "Summary outsider"); const memberId = await signIn(member, "Summary member");
+      const page = await outsider.newPage();
+      await page.goto(`/${locale}/communities/${id}`);
+      await expectDeniedSummary(page, locale, name, description, "request");
+      const request = page.locator("[data-denied-summary]").getByRole("button", { name: text.request, exact: true });
+      await expect(request).toBeEnabled(); await request.focus(); await page.keyboard.press("Enter");
+      await expect(status(page, text.requestedDone)).toHaveCount(1);
+      await expectDeniedSummary(page, locale, name, description, "pending");
+      expect((await outsider.request.get(`/api/communities/${id}`)).status()).toBe(404);
+      // A member leaves from the header: the page becomes "no access" and focus lands on its heading.
+      expect((await post(member.request, `/api/communities/${id}/memberships`, { action: "join" })).status()).toBe(200);
+      expect((await post(context.request, `/api/communities/${id}/memberships`, { action: "approve", userId: memberId })).status()).toBe(200);
+      const memberPage = await member.newPage();
+      await memberPage.goto(`/${locale}/communities/${id}`);
+      const leave = memberPage.getByRole("button", { name: text.leave, exact: true });
+      await expect(leave).toBeEnabled(); await leave.focus(); await memberPage.keyboard.press("Enter");
+      await expect(status(memberPage, text.leftDone)).toHaveCount(1);
+      await expect(denied(memberPage, locale)).toBeFocused();
+      await expectDeniedSummary(memberPage, locale, name, description, "request");
+    } finally { await outsider.close(); await member.close(); }
+  });
+
+  test(`${locale}: an old or foreign postAfter link restarts the community's posts instead of saying "no access"`, async ({ context, page }) => {
+    await signIn(context, "Stale cursor owner");
+    const name = `Stale cursor ${randomUUID().slice(0, 8)}`, id = await community(context, name, "PUBLIC");
+    await page.goto(`/${locale}/communities/${id}?postAfter=${randomUUID()}`);
+    await expect(page).toHaveURL(`${origin}/${locale}/communities/${id}`);
+    await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
+    await expect(denied(page, locale)).toHaveCount(0);
+  });
+
+  test(`${locale}: the community composer explains an unconfirmed post without mentioning a community choice`, async ({ context, page }) => {
+    await signIn(context, "Unconfirmed author");
+    const id = await community(context, `Unconfirmed ${randomUUID().slice(0, 8)}`, "PUBLIC");
+    await page.goto(`/${locale}/communities/${id}`);
+    const start = page.getByRole("button", { name: homeText[locale].startPost, exact: true });
+    await expect(start).toBeEnabled(); await start.click();
+    await page.getByLabel(postText[locale].postTitle, { exact: true }).fill("Unconfirmed title");
+    await page.getByLabel(postText[locale].body, { exact: true }).fill("Unconfirmed body");
+    await page.route(`**/api/communities/${id}/posts`, route => route.request().method() === "POST" ? route.fulfill({ status: 503, contentType: "application/json", body: '{"ok":false}' }) : route.fallback());
+    await page.getByRole("button", { name: postText[locale].publish, exact: true }).click();
+    await expect(page.getByText(homeText[locale].uncertainHere, { exact: true })).toBeVisible();
+    await expect(page.getByText(homeText[locale].uncertain, { exact: true })).toHaveCount(0);
+  });
+}
+
+test("a community in both Your communities and Discover never repeats an element id", async ({ context, page }) => {
+  await signIn(context, "Unique ids owner");
+  const id = await community(context, `Unique ids ${randomUUID().slice(0, 8)}`, "PUBLIC");
+  await page.goto("/en/communities");
+  await expect(page.locator(`[data-community-card="${id}"]`)).toHaveCount(2);
+  const duplicates = await page.evaluate(() => {
+    const ids = [...document.querySelectorAll("[id]")].map(node => node.id);
+    return ids.filter((value, index) => ids.indexOf(value) !== index);
+  });
+  expect(duplicates).toEqual([]);
+  // Each card is still named by its own heading.
+  for (const card of await page.locator(`[data-community-card="${id}"]`).all()) {
+    const labelledBy = await card.getAttribute("aria-labelledby");
+    expect(await card.locator(`[id="${labelledBy}"]`).count()).toBe(1);
+  }
+});
 
 test("HTTP boundaries reject unauthenticated/incomplete actors, authority spoofing, cross-user joins, CSRF, and stale sessions", async ({ context, browser }) => {
   expect((await context.request.get("/api/communities")).status()).toBe(401);

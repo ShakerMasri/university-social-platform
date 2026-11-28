@@ -408,10 +408,12 @@ for (const locale of locales) {
       // Discover lists the same private community to the same reader.
       await page.goto(`/${locale}/communities`);
       await expect(page.locator(`[data-community-card="${closed}"]`).getByRole("heading", { name: privateName, exact: true })).toBeVisible();
-      // Opening it directly is denied, revealing nothing.
+      // Opening it directly is denied: "no access", then only what Discover shows and a request button; never its posts.
       await page.goto(`/${locale}/communities/${closed}`);
       await expect(page.getByRole("heading", { level: 1, name: uiText[locale].deniedTitle, exact: true })).toBeVisible();
-      expect((await page.getByRole("main").innerText()).includes(privateName)).toBe(false);
+      await expect(page.locator("[data-denied-summary]").getByRole("heading", { level: 2, name: privateName, exact: true })).toBeVisible();
+      await expect(page.locator("[data-denied-summary]").getByRole("button", { name: communities.request, exact: true })).toBeVisible();
+      expect((await page.getByRole("main").innerText()).includes(secretPost)).toBe(false);
       // The All tab has a Communities group; an invalid query explains itself.
       await page.goto(`/${locale}/search?q=${marker}`);
       const group = page.getByRole("region", { name: text.communities, exact: true });
@@ -445,4 +447,28 @@ test("Communities tab pages with a signed cursor that a changed query or another
     await expect(otherPage.getByText(searchText.en.communitiesRestart, { exact: true })).toBeVisible();
     await expect(communityResults(otherPage)).toHaveCount(0);
   } finally { await other.close(); }
+});
+
+test("the All tab links to all matching communities, and stored markup in community results stays inert", async ({ context, page }) => {
+  const ownerId = await signIn(context, "Community markup owner");
+  const marker = `cmark${randomUUID().slice(0, 8)}`, ids = Array.from({ length: 6 }, () => randomUUID());
+  const payload = `<img src=x onerror="alert(1)"> ${marker}`, description = `<script>alert(1)</script><svg onload="alert(1)"></svg> ${marker}`;
+  await fixture(client => client.query('INSERT INTO "Community" (id,"ownerId",name,description,visibility) SELECT id,$2::uuid,CASE WHEN ordinal = 1 THEN $4 ELSE \'Group \' || $3 || \' \' || ordinal::text END,CASE WHEN ordinal = 1 THEN $5 ELSE \'\' END,\'PUBLIC\' FROM unnest($1::uuid[]) WITH ORDINALITY AS fixture(id, ordinal)', [ids, ownerId, marker, payload, description]));
+  let executed = false;
+  page.on("dialog", async dialog => { executed = true; await dialog.dismiss(); });
+  for (const locale of locales) {
+    const text = searchText[locale];
+    await page.goto(`/${locale}/search?q=${marker}`);
+    const group = page.getByRole("region", { name: text.communities, exact: true });
+    await expect(group.locator('[data-search-result="community"]')).toHaveCount(5);
+    const seeAll = group.getByRole("link", { name: text.seeAllCommunities, exact: true });
+    await expect(seeAll).toHaveAttribute("href", `/${locale}/search?tab=communities&q=${marker}`);
+    await seeAll.click();
+    await expect(page).toHaveURL(`${origin}/${locale}/search?tab=communities&q=${marker}`);
+    await expect(communityResults(page)).toHaveCount(6);
+    await expect(page.getByRole("heading", { name: payload, exact: true })).toBeVisible();
+    await expect(page.getByRole("main")).toContainText(description);
+    expect(await page.locator("main img, main script, main [onerror], main [onload]").count()).toBe(0);
+    expect(executed).toBe(false);
+  }
 });

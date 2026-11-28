@@ -6,7 +6,7 @@ import { createLocalDatabase } from "../../src/server/database/client";
 import { normalizeEmail } from "../../src/server/database/validation";
 import { confirmSignIn, logout, requestSignIn, updateOwnProfile } from "../../src/server/identity/service";
 import { digest, newToken } from "../../src/server/identity/policy";
-import { changeMembership, createCommunity, discoverCommunities, listMemberCommunities, listMemberships, readCommunity } from "../../src/server/communities/service";
+import { changeMembership, createCommunity, discoverCommunities, listMemberCommunities, listMemberships, readCommunity, readCommunitySummary } from "../../src/server/communities/service";
 import { searchCommunities } from "../../src/server/communities/search";
 import { communitySearchInput } from "../../src/server/communities/search-policy";
 import { InputError } from "../../src/server/communities/http";
@@ -401,5 +401,40 @@ describe("M3 real PostgreSQL persistence and authorization", () => {
     expect((await db.identityRateLimit.findUniqueOrThrow({ where: { keyDigest: digest(`community-search:${viewer.id}`) } })).hits).toBe(30);
     // Other budgets are separate: Discover still works.
     expect((await discoverCommunities(db, viewer.token)).items.length).toBeGreaterThan(0);
+  });
+  it("reads one community's Discover summary for any signed-in user, and nothing for a missing one", async () => {
+    const owner = await user(), outsider = await user();
+    const { id } = await createCommunity(db, owner.token, input("PRIVATE"));
+    const summary = await readCommunitySummary(db, outsider.token, id);
+    expect(summary).toEqual({ id, name: input().name, description: input().description, visibility: "PRIVATE", isOwner: false, membership: null });
+    await changeMembership(db, outsider.token, id, { action: "join" });
+    expect((await readCommunitySummary(db, outsider.token, id))?.membership).toBe("PENDING");
+    expect((await readCommunitySummary(db, owner.token, id))).toMatchObject({ isOwner: true, membership: "MEMBER" });
+    expect(await readCommunitySummary(db, outsider.token, randomUUID())).toBeNull();
+    // Signed out (no cookie) and an unknown session both get nothing.
+    await denied(readCommunitySummary(db, undefined, id), 401);
+    await denied(readCommunitySummary(db, newToken(), id), 401);
+    // Exactly the item Discover lists for the same viewer.
+    const page = await discoverCommunities(db, outsider.token);
+    expect(page.items.find(item => item.id === id)).toEqual(await readCommunitySummary(db, outsider.token, id));
+    // The full read is still refused to the requester.
+    await denied(readCommunity(db, outsider.token, id), 404);
+  });
+
+  it("gives up a community search after its 3-second statement timeout instead of waiting on a lock", async () => {
+    const viewer = await user(), key = randomBytes(32).toString("hex");
+    const locker = new Client({ connectionString: databaseUrl(manifest, name!, "migration") }); await locker.connect();
+    try {
+      await locker.query("BEGIN");
+      await locker.query('LOCK TABLE "Community" IN ACCESS EXCLUSIVE MODE');
+      const started = Date.now();
+      const outcome = await Promise.allSettled([searchCommunities(db, viewer.token, communitySearchInput(new URLSearchParams({ q: "anything" })), key)]);
+      const elapsed = Date.now() - started;
+      expect(outcome[0].status).toBe("rejected");
+      expect(elapsed).toBeGreaterThanOrEqual(2500);
+      expect(elapsed).toBeLessThan(8000);
+    } finally { await locker.query("ROLLBACK"); await locker.end(); }
+    // Without the lock the same kind of search works.
+    await expect(searchCommunities(db, viewer.token, communitySearchInput(new URLSearchParams({ q: `timeout${randomBytes(4).toString("hex")}` })), key)).resolves.toMatchObject({ items: [] });
   });
 });

@@ -59,6 +59,22 @@ export function createCommunity(db: PrismaClient, token: unknown, input: Record<
   }, true);
 }
 
+/**
+ * The only query and mapping for Discover's projection: name, description,
+ * visibility and the viewer's own role and membership; never member counts,
+ * identities or owner ids. Used by Discover and by the single-community
+ * summary, always inside `authorized` (a signed-in viewer).
+ */
+async function discoveryRows(tx: Transaction, userId: string, query: Pick<Prisma.CommunityFindManyArgs, "where" | "orderBy" | "take">) {
+  const rows = await tx.community.findMany({ ...query,
+    select: { id: true, name: true, description: true, visibility: true, ownerId: true,
+      memberships: { where: { userId }, select: { status: true } } } });
+  return rows.map(({ ownerId, memberships, ...community }) => ({ ...community,
+    isOwner: ownerId === userId, membership: memberships[0]?.status ?? null }));
+}
+
+type DiscoveryItem = Awaited<ReturnType<typeof discoveryRows>>[number];
+
 export function discoverCommunities(db: PrismaClient, token: unknown, cursor?: unknown) {
   const after = cursor === undefined ? undefined : communityId(cursor);
   return authorized(db, token, async (tx, userId) => {
@@ -71,13 +87,8 @@ export function discoverCommunities(db: PrismaClient, token: unknown, cursor?: u
       if (!anchor) throw new CommunityError(404);
       where = { OR: [{ createdAt: { lt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { lt: after } }] };
     }
-    // Only the approved discovery projection; never member counts or identities.
-    const rows = await tx.community.findMany({ where,
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: communityPageSize + 1,
-      select: { id: true, name: true, description: true, visibility: true, ownerId: true,
-        memberships: { where: { userId }, select: { status: true } } } });
-    const items = rows.slice(0, communityPageSize).map(({ ownerId, memberships, ...community }) => ({ ...community,
-      isOwner: ownerId === userId, membership: memberships[0]?.status ?? null }));
+    const rows = await discoveryRows(tx, userId, { where, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: communityPageSize + 1 });
+    const items = rows.slice(0, communityPageSize);
     return { items, next: rows.length > communityPageSize ? items.at(-1)!.id : null,
       canCreate: Boolean(await tx.profile.findUnique({ where: { userId }, select: { userId: true } })) };
   });
@@ -97,6 +108,18 @@ export function listMemberCommunities(db: PrismaClient, token: unknown) {
     if (rows.length > membershipLimit) throw new CommunityError(429);
     return { items: rows.map(({ community: { ownerId, ...community } }) => ({ ...community, isOwner: ownerId === userId })) };
   });
+}
+
+/**
+ * Discover's projection of one community: name, description, visibility and
+ * the viewer's own role and membership; never posts, members or counts. Every
+ * signed-in user may read it, exactly as Discover lists it. Shown under "no
+ * access" on the community's own page (owner decision 2026-11-28). Null when
+ * the community does not exist.
+ */
+export function readCommunitySummary(db: PrismaClient, token: unknown, value: unknown) {
+  const id = communityId(value);
+  return authorized(db, token, async (tx, userId): Promise<DiscoveryItem | null> => (await discoveryRows(tx, userId, { where: { id }, take: 1 }))[0] ?? null);
 }
 
 export function readCommunity(db: PrismaClient, token: unknown, value: unknown) {

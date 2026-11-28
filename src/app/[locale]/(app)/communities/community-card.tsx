@@ -42,11 +42,13 @@ export function RoleBadge({ locale, item }: { locale: Locale; item: Pick<Communi
  * `newCount` (part (a), plan C4): the "N new" badge goes in the header row
  * after the role badge, rendered only when given. Nothing else changes.
  */
-export function CommunityCard({ locale, item, headingLevel = 3, newCount, showActions = true }: {
+export function CommunityCard({ locale, item, headingLevel = 3, newCount, showActions = true, idPrefix = "community" }: {
   locale: Locale; item: CommunitySummary; headingLevel?: 2 | 3 | 4; newCount?: ReactNode; showActions?: boolean;
+  /** Distinct per list, so a community shown in two lists on one page never repeats an id. */
+  idPrefix?: string;
 }) {
   const Heading = `h${headingLevel}` as const;
-  const titleId = `community-title-${item.id}`;
+  const titleId = `${idPrefix}-title-${item.id}`;
   const open = canOpenCommunity(item);
   return (
     <article className={styles.card} aria-labelledby={titleId} data-community-card={item.id}>

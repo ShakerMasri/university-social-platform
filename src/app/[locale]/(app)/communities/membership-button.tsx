@@ -7,6 +7,7 @@ import type { MembershipAction } from "@/server/communities/policy";
 import { useHydrated } from "@/app/use-hydrated";
 import { Button, type ButtonVariant } from "@/ui/components/button";
 import { useToast } from "@/ui/components/toast";
+import { markFocusRecovery } from "../focus-recovery";
 
 const requestTimeoutMs = 15_000;
 
@@ -59,6 +60,8 @@ export function MembershipButton({ locale, communityId, action, visibility, pend
       notify(status === 429 ? text.rate : text.failed, "error");
     }
     // Either way, show what the server now says (a failure may mean access changed).
+    // If that removes this button (for example "no access" after leaving), the new state takes focus.
+    markFocusRecovery();
     router.refresh();
   }
 

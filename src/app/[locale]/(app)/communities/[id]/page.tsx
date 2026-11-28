@@ -6,7 +6,7 @@ import { communityText } from "@/i18n/communities";
 import { uiText } from "@/i18n/ui";
 import { identityDatabase, requireLocalIdentity } from "@/server/identity/local";
 import { sessionCookie } from "@/server/identity/policy";
-import { CommunityError, readCommunity, listMemberships } from "@/server/communities/service";
+import { CommunityError, readCommunity, readCommunitySummary, listMemberships } from "@/server/communities/service";
 import { communityId } from "@/server/communities/policy";
 import { listPosts } from "@/server/posts/service";
 import { reportOperationalFailure } from "@/server/diagnostics";
@@ -21,6 +21,8 @@ import { RoleBadge, VisibilityBadge } from "../community-card";
 import { MembershipButton } from "../membership-button";
 import { CommunityPosts } from "./community-posts";
 import { MembersView } from "./members-view";
+import { readCommunityView } from "./community-view";
+import { DeniedCommunitySummary } from "./denied-summary";
 import styles from "../communities.module.css";
 
 export const dynamic = "force-dynamic";
@@ -32,26 +34,39 @@ type Params = Record<string, string | string[] | undefined>;
  * who may read it) or, for the owner only, Members (`?tab=members`). Older
  * links keep working: `?postAfter=` pages posts and `?after=` opens the
  * members view at that page. Every refusal from the server (private, pending,
- * removed or missing) shows the same "no access" state, revealing nothing.
+ * removed or missing) shows the same "no access" state. On the posts view of a
+ * private community only, Discover's summary and a request button follow it
+ * (owner decision 2026-11-28); members-view URLs and missing communities show
+ * the plain state, and post or notification URLs never show the summary.
  */
 export default async function CommunityPage({ params, searchParams }: { params: Promise<{ locale: string; id: string }>; searchParams: Promise<Params> }) {
   const { locale, id } = await params;
   if (!isLocale(locale)) notFound();
-  const query = await searchParams;
-  const single = (key: string) => { const value = query[key]; if (Array.isArray(value)) notFound(); return value; };
-  const tab = single("tab"), after = single("after"), postAfter = single("postAfter"), requestsAfter = single("requestsAfter");
-  try { for (const value of [id, after, postAfter, requestsAfter]) if (value !== undefined) communityId(value); } catch { notFound(); }
-  if (tab !== undefined && tab !== "members") redirect(`/${locale}/communities/${id}`);
-  const view = tab === "members" || after !== undefined || requestsAfter !== undefined ? "members" : "posts";
+  const request = readCommunityView(await searchParams);
+  try { communityId(id); } catch { notFound(); }
+  if (request.kind === "invalid") notFound();
+  if (request.kind === "redirect") redirect(`/${locale}/communities/${id}`);
+  const view = request.kind;
+  const after = request.kind === "members" ? request.after : undefined, requestsAfter = request.kind === "members" ? request.requestsAfter : undefined;
+  const postAfter = request.kind === "posts" ? request.postAfter : undefined;
   const text = communityText[locale];
 
-  type Outcome = { status: "ok"; community: Awaited<ReturnType<typeof readCommunity>> } | { status: "denied" | "failed" };
+  type Summary = Awaited<ReturnType<typeof readCommunitySummary>>;
+  type Outcome = { status: "ok"; community: Awaited<ReturnType<typeof readCommunity>> } | { status: "denied"; summary: Summary } | { status: "failed" | "stalePosts" };
   let outcome = { status: "failed" } as Outcome;
   let posts: Awaited<ReturnType<typeof listPosts>> | undefined;
   let requests: Awaited<ReturnType<typeof listMemberships>> | undefined, members: typeof requests;
   try {
     const { context } = requireLocalIdentity(await headers()), db = identityDatabase(context), token = (await cookies()).get(sessionCookie)?.value;
-    const community = await readCommunity(db, token, id);
+    let community: Awaited<ReturnType<typeof readCommunity>>;
+    try { community = await readCommunity(db, token, id); }
+    catch (error) {
+      if (!(error instanceof CommunityError) || error.status !== 404 || view !== "posts") throw error;
+      // Refused on its own posts URL: show Discover's summary of a private community, if it exists.
+      const summary = await readCommunitySummary(db, token, id);
+      outcome = { status: "denied", summary: summary && summary.visibility === "PRIVATE" && !summary.isOwner && summary.membership !== "MEMBER" ? summary : null };
+      throw new CommunityError(404);
+    }
     if (view === "members") {
       // Owner only, checked again by the server for each list.
       if (!community.isOwner) throw new CommunityError(403);
@@ -59,17 +74,33 @@ export default async function CommunityPage({ params, searchParams }: { params: 
         listMemberships(db, token, id, requestsAfter, "PENDING"),
         listMemberships(db, token, id, after, "MEMBER"),
       ]);
-    } else posts = await listPosts(db, token, id, postAfter);
+    } else {
+      try { posts = await listPosts(db, token, id, postAfter); }
+      catch (error) {
+        // A stale or foreign `postAfter` on a readable community: start from the first page.
+        if (postAfter && error instanceof CommunityError && error.status === 404) { outcome = { status: "stalePosts" }; throw error; }
+        throw error;
+      }
+    }
     outcome = { status: "ok", community };
   } catch (error) {
     if (error instanceof CommunityError) {
       if (error.status === 401) redirect(`/${locale}/signin`);
-      outcome = { status: error.status === 403 || error.status === 404 ? "denied" : "failed" };
-    } else reportOperationalFailure("community.page.failed");
+      if (outcome.status !== "denied" && outcome.status !== "stalePosts") {
+        outcome = error.status === 403 || error.status === 404 ? { status: "denied", summary: null } : { status: "failed" };
+      }
+    } else { outcome = { status: "failed" }; reportOperationalFailure("community.page.failed"); }
   }
+  if (outcome.status === "stalePosts") redirect(`/${locale}/communities/${id}`);
 
   if (outcome.status !== "ok") {
-    if (outcome.status === "denied") return <div className={styles.page}><AccessDenied locale={locale} /></div>;
+    if (outcome.status === "denied") {
+      return (
+        <div className={styles.page}>
+          <AccessDenied locale={locale}>{outcome.summary && <DeniedCommunitySummary locale={locale} community={outcome.summary} />}</AccessDenied>
+        </div>
+      );
+    }
     return (
       <div className={styles.page}>
         <h1 className={styles.heading}>{text.title}</h1>
