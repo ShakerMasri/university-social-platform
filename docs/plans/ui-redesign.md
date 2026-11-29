@@ -1,6 +1,6 @@
 # UI rebuild — "Clear Campus"
 
-Status: Stage 0 done (2026-11-26); Stage 1 done (2026-11-27, `1cd7eb2`); header count fixes done (2026-11-28, `370567f`); Stage 2 part (c) done (2026-11-28, `2653bc6`, follow-up `30968b7`, pushed), follow-up review P3s, source check and build step done (2026-11-28, session 6, `45cd9fb`, pushed); part (b) done (2026-11-29, session 7, `4361a85` and `fbd5bda`, pushed); part (a) done 2026-11-29 (session 8, three reviews; last: 0 P1, 0 P2, 3 P3 recorded) · Branch: feat/ui-redesign · Milestone: UI rebuild (after M5-04 closure)
+Status: Stage 0 done (2026-11-26); Stage 1 done (2026-11-27, `1cd7eb2`); header count fixes done (2026-11-28, `370567f`); Stage 2 part (c) done (2026-11-28, `2653bc6`, follow-up `30968b7`, pushed), follow-up review P3s, source check and build step done (2026-11-28, session 6, `45cd9fb`, pushed); part (b) done (2026-11-29, session 7, `4361a85` and `fbd5bda`, pushed); part (a) done 2026-11-29 (session 8, `8c515de`, pushed; three reviews, last 0 P1/0 P2/3 P3); next: part (a) privacy fix, then the minimatch audit branch · Branch: feat/ui-redesign · Milestone: UI rebuild (after M5-04 closure)
 
 ## Goal
 
@@ -652,6 +652,28 @@ On sign-in and verify, +9.0 KiB is the theme and language switches, plus the new
 
 Newest first; filled by /handoff and /review-checkpoint.
 
+### 2026-11-29 — Session 8 — Handoff: Stage 2 part (a) done
+- **State:** done · branch `feat/ui-redesign` at `8c515de`, pushed · uncommitted: `docs/plans/ui-redesign.md` and `docs/project-brief.md` (this handoff and the owner's order for the next sessions)
+- **Done (details in the Session 8 entry below):** `8c515de` "N new" counts per community and the desktop "My communities" navigation: `CommunityVisit` migration, `src/server/communities/visits.ts`, `POST /api/communities/[id]/viewed` (saves as of the posts list's database `loadedAt`, forward only), `GET /api/communities/mine/new-counts`, the per-tab opened-communities record (`src/app/[locale]/shell/community-visits-client.ts`), the nav list (`nav-communities.tsx`, loaded only while the side navigation shows), counts on "Your communities"; tests in `tests/database/community-visits.test.ts`, `tests/e2e/communities.spec.ts` and unit files; two browser tests now wait for hydration before keyboard use; opt-in screenshot tour (`.cache/screenshots/communities-part-a/`).
+- **Decisions (owner, 2026-11-29):** A1–A4 as recorded; A3 revised to the shared 30 ("Don't weaken the shared database backstop"); phones: "Communities page only for now", revisit in Stage 4; keep Arabic "+99"; review fixes (one shared "cleared" record, database-clock visit times, record keyed by user and cleared on sign-out); "P3 findings get recorded only"; after the third review: P3-1 and P3-2 "break the privacy rule, so they get fixed" first next session, with the privacy wording corrected; order for the next sessions recorded in the Session 8 entry.
+- **Checks (final state, run this session after the last code change):**
+  - `npm run lint`, `npm run typecheck` -> passed
+  - `npm test` -> 600 passed, 1 skipped
+  - `npm run db:test` -> 203 passed, 18 skipped (count timing median 25 ms on the synthetic corpus)
+  - controlled-clock feed component suite -> 40/40
+  - `npm run test:e2e:identity` -> empty 1, main 232 passed + 4 skipped, archive 24, messaging 40, feed 31
+  - `npm run test:e2e:shell` -> 54 passed, 3 skipped; `npm run test:e2e:zoom` -> 2/2; `npm run test:e2e` -> 18/18
+  - Reviews: first 0/1/3, re-review 0/1/3, third 0 P1, 0 P2, 3 P3 (recorded)
+  - not run: client JS re-measurement after the last two fix rounds (last measured: +1.9 to +2.8 KiB gzip on signed-in routes), NVDA, non-Chromium browsers
+- **Open issues / risks:**
+  - Privacy fix pending (third review P3-1, P3-2): the tab's record can carry over on an account switch without sign-out, and stays after an expired session.
+  - Third review P3-3: no HTTP test for `GET /api/communities/mine/new-counts` input checks.
+  - Feed flake watch (one unexplained sign-in timeout) and the shared "wait until ready" helper, before Stage 3.
+  - The minimatch audit exception in the project brief expires 2026-12-15.
+  - Stage 8 items added: nav retry focus, the fractional-zoom navigation gap.
+  - Local state: Docker restarted mid-session; a stale manifest entry was removed (backup `.cache/m1b/manifest.before-stale-removal-2026-11-29.json`).
+- **Next step:** new session: `/pickup ui-redesign`, then the privacy fix: in `community-visits-client.ts`, delete the stored record on every read when its label does not match the signed-in user or no one is signed in; tests for an account switch without sign-out and an expired session; correct the part (a) privacy wording; one small commit.
+
 ### 2026-11-29 — Session 8 — Stage 2 part (a) plan
 - **State:** planning · branch `feat/ui-redesign` at `49285b5`, pushed; main has nothing new · uncommitted: this plan edit.
 - **Owner answers at pickup (2026-11-29):** write the plan and stop for approval; visit rows only for current members, used only for the counts, deleted with the user or community, never shown to others; the count follows the visible post list's rules, with tests for leave and rejoin, removed or revoked access, posts during a pending request, and the 99+ cap; the nav list is alphabetical (locale-aware, EN and AR), with "See all" to the Communities page above 10.
@@ -726,7 +748,16 @@ Newest first; filled by /handoff and /review-checkpoint.
   - P3-3: no test reaches `GET /api/communities/mine/new-counts`'s input checks over HTTP (missing, unknown or repeated `locale`, extra parameters, signed out); the database tests cover `listNavCommunities` itself.
   - Residual risks named by the reviewer: `loadedAt` drops sub-millisecond precision while post times round to the millisecond, so a post started in the same millisecond just after a list's read began may never count as new (widens the recorded transaction-start limitation by under a millisecond); `savedAt` is read before the mark commits, so a count read in the few milliseconds before the commit can show the old count; earlier recorded items not re-checked (retry focus, no rate budget on the GET route, the 48rem gap, the old count before hydration on a full load); landing first on Members or a `?postAfter=` page and then switching to Posts records no visit (by the owner's design); reliance on Next.js keeping the shell on client navigation and restoring cached pages on Back (covered by browser tests); manual EN/AR, RTL, contrast, 400% zoom, NVDA and non-Chromium checks not done.
 - **Commit:** `feat(ui): add new post counts per community and the My communities navigation`, pushed to `feat/ui-redesign` (owner, 2026-11-29).
-- **Next step:** new session: `/pickup ui-redesign`. Stage 2's remaining "Done when" review, then Stage 3 planning; before Stage 3, the feed flake watch and the shared "wait until ready" test helper (both recorded above).
+- **Owner decision after the third review (2026-11-29):** P3-1 and P3-2 break the privacy rule, so they get fixed, not just recorded, as one small separate commit first thing next session:
+  - On every read of the tab's opened-communities record: if its user label does not match the current signed-in user, or there is no signed-in user, delete it (this replaces copying entries on a label change, and covers expired or revoked sessions).
+  - Tests: an account switch in the same tab without signing out; an expired session.
+  - In the same commit, correct the part (a) privacy wording to match the code: "visit data is never shown to other users; your own client may learn whether your visit time moved forward".
+- **Order for the next sessions (owner, 2026-11-29):**
+  1. The privacy fix above (one small commit on `feat/ui-redesign`).
+  2. The minimatch audit fix on its own branch: its exception in the project brief expires 2026-12-15.
+  3. Stage 2's "Done when" check, and the shared "wait until ready" test helper (with the feed flake watch).
+  4. Stage 3.
+- **Next step:** new session: `/pickup ui-redesign`, then item 1 of the order above.
 
 ### 2026-11-29 — Session 7 — Handoff: Stage 2 part (b) done
 - **State:** done · branch `feat/ui-redesign` at `fbd5bda`, pushed · uncommitted: this handoff's edits to this plan (including the Stage 8 batch addition) and `docs/project-brief.md`.
