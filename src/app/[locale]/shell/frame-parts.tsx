@@ -5,10 +5,12 @@ import { ThemeToggle } from "@/ui/components/theme-toggle";
 import type { Theme } from "@/ui/theme";
 import { LanguageLink, LanguageLinkWithoutQuery } from "./language-link";
 import { HeaderBrand, ShellFooter, SkipLink } from "./frame-basics";
+import { ForgetStoredOpenedCommunities } from "./forget-stored-opened-communities";
 import styles from "./shell.module.css";
 
 // The theme and language switches, and the slim frame for sign-in and
-// verify. No account, navigation or toast code.
+// verify. No account, navigation or toast code; it only clears this tab's
+// record of opened communities, since these pages show no signed-in user.
 
 /** Theme and language switches. */
 export function HeaderPreferences({ locale, theme }: { locale: Locale; theme: Theme | null }) {
@@ -37,6 +39,7 @@ export function EntryFrame({ locale, theme, children }: { locale: Locale; theme:
         <main id="main-content" tabIndex={-1} className={`${styles.main} ${styles.entryMain}`}>{children}</main>
       </div>
       <ShellFooter locale={locale} />
+      <ForgetStoredOpenedCommunities />
     </div>
   );
 }

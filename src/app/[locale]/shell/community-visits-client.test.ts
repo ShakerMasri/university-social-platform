@@ -86,10 +86,42 @@ describe("the record belongs to one account in this tab", () => {
     expect(visibleCount("a", 3, 4000)).toBe(3);
     expect(storage.values.get("usp:opened-communities")).toBe(JSON.stringify({ owner: "USER-B", entries: [] }));
   });
-  it("ignores a malformed stored record", () => {
+  it("deletes another account's stored record when it is read, and never shows it", async () => {
+    enterCommunityPage("a", 1000); await settle();
+    const removed: string[] = [];
+    const removeItem = storage.removeItem;
+    storage.removeItem = (key: string) => { removed.push(key); removeItem(key); };
+    resetOpenedCommunitiesForTests(); setOpenedCommunitiesOwner("USER-B");
+    expect(removed).toEqual(["usp:opened-communities"]);
+    expect(storage.values.get("usp:opened-communities")).not.toContain('"a"');
+  });
+  it("drops what this page recorded for one account when another signs in without signing out", async () => {
+    // Same document: no full load, no sign-out, no session-change broadcast.
+    enterCommunityPage("a", 1000); await settle();
+    setOpenedCommunitiesOwner("USER-B");
+    expect(visibleCount("a", 3, 4000)).toBe(3);
+    expect(storage.values.get("usp:opened-communities")).toBe(JSON.stringify({ owner: "USER-B", entries: [] }));
+    setOpenedCommunitiesOwner("USER-A"); // and back: nothing of A's survived the switch
+    expect(visibleCount("a", 3, 4000)).toBe(3);
+  });
+  it("keeps what this page recorded before any account was known", async () => {
+    resetOpenedCommunitiesForTests();
+    enterCommunityPage("a", 1000); await settle();
+    setOpenedCommunitiesOwner("USER-A");
+    expect(visibleCount("a", 3, 4000)).toBe(0);
+    expect(storage.values.get("usp:opened-communities")).toContain('"a"');
+  });
+  it("is cleared, with nothing left in storage, when a page shows no signed-in user (expired session)", async () => {
+    enterCommunityPage("a", 1000); await settle();
+    clearOpenedCommunities(); // what ForgetOpenedCommunities does on such a page
+    setOpenedCommunitiesOwner("USER-A"); // the same account signs in again
+    expect(visibleCount("a", 3, 4000)).toBe(3);
+  });
+  it("ignores and deletes a malformed stored record", () => {
     storage.setItem("usp:opened-communities", "not json");
     resetOpenedCommunitiesForTests(); setOpenedCommunitiesOwner("USER-A");
     expect(visibleCount("a", 3, 1)).toBe(3);
+    expect(storage.values.get("usp:opened-communities")).toBe(JSON.stringify({ owner: "USER-A", entries: [] }));
     storage.setItem("usp:opened-communities", JSON.stringify({ owner: "USER-A", entries: [["a", "x", null, 1], [1, 2, null, 3], "z"] }));
     resetOpenedCommunitiesForTests(); setOpenedCommunitiesOwner("USER-A");
     expect(visibleCount("a", 3, 1)).toBe(3);

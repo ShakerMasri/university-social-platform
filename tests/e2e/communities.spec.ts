@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type BrowserContext, type Page } from "@playwright/test";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { communityText } from "../../src/i18n/communities";
 import { identityText } from "../../src/i18n/identity";
@@ -1050,6 +1050,55 @@ test("signing out clears this tab's record of opened communities, and another ac
   await page.getByRole("menuitem", { name: shellText.en.signOut, exact: true }).click();
   await expect(page).toHaveURL(`${origin}/en/signin`);
   expect(await stored()).toBeNull();
+});
+
+test("an account switch in the same page, without signing out, drops the first account's record", async ({ context, page }) => {
+  const stored = () => page.evaluate(() => window.sessionStorage.getItem("usp:opened-communities"));
+  await signIn(context, "Switch first");
+  const id = await community(context, `Switch ${randomUUID().slice(0, 6)}`, "PUBLIC");
+  await page.goto(`/en/communities/${id}`);
+  await expect.poll(async () => (await stored()) ?? "").toContain(id);
+  const first = JSON.parse((await stored())!) as { owner: string };
+  // The cookie changes outside this page (no sign-out here and no session-change
+  // broadcast); the page then reaches Home by client navigation, whose refresh
+  // renders the shell for the second account in the same document.
+  await signIn(context, "Switch second");
+  await page.getByRole("navigation", { name: shellText.en.navigation, exact: true }).getByRole("link", { name: shellText.en.home, exact: true }).click();
+  await expect.poll(async () => JSON.parse((await stored()) ?? "{}").owner ?? "").not.toBe(first.owner);
+  expect(await stored()).not.toContain(id);
+  expect(JSON.parse((await stored())!).entries).toEqual([]);
+});
+
+test("an expired or revoked session clears this tab's record on the next page, with no sign-out", async ({ context, page }) => {
+  const stored = () => page.evaluate(() => window.sessionStorage.getItem("usp:opened-communities"));
+  const endSession = async (change: "expire" | "revoke") => {
+    const cookie = (await context.cookies()).find(c => c.name === sessionCookie)!;
+    const tokenDigest = createHash("sha256").update(cookie.value).digest("hex");
+    await fixture((client) => client.query(change === "expire"
+      ? `UPDATE "Session" SET "createdAt" = now() - interval '8 days', "expiresAt" = now() - interval '1 day' WHERE "tokenDigest" = $1`
+      : 'UPDATE "Session" SET "revokedAt" = clock_timestamp() WHERE "tokenDigest" = $1', [tokenDigest]));
+  };
+  const nav = page.getByRole("navigation", { name: shellText.en.navigation, exact: true });
+
+  // Expired, then a client navigation to Home: the shell renders with no signed-in user.
+  await signIn(context, "Expiring reader");
+  const id = await community(context, `Expiring ${randomUUID().slice(0, 6)}`, "PUBLIC");
+  await page.goto(`/en/communities/${id}`);
+  await expect.poll(async () => (await stored()) ?? "").toContain(id);
+  await endSession("expire");
+  await nav.getByRole("link", { name: shellText.en.home, exact: true }).click();
+  await expect(nav).toHaveCount(0);
+  await expect.poll(stored).toBeNull();
+
+  // Revoked, then a page that sends the visitor to sign-in.
+  await signIn(context, "Revoked reader");
+  const second = await community(context, `Revoked ${randomUUID().slice(0, 6)}`, "PUBLIC");
+  await page.goto(`/en/communities/${second}`);
+  await expect.poll(async () => (await stored()) ?? "").toContain(second);
+  await endSession("revoke");
+  await page.goto("/en/communities");
+  await expect(page).toHaveURL(/\/en\/signin/);
+  await expect.poll(stored).toBeNull();
 });
 
 test("the visit request refuses malformed or cross-site input and stores nothing", async ({ context }) => {

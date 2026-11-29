@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { deleteStoredOpenedCommunities, openedCommunitiesStorageKey as storageKey } from "./opened-communities-key";
 
 /**
  * This tab's record of communities the viewer just opened (plan C4, review
@@ -18,16 +19,17 @@ import { useSyncExternalStore } from "react";
  *
  * Kept in sessionStorage under the signed-in user's opaque label (derived from
  * the user id on the server; the client never sees the id), so a full load
- * keeps it. Another account in this tab never reads it: a different label
- * discards it, and signing out clears it (owner, 2026-11-29). Entries hold
- * only community ids and database times.
+ * keeps it. It belongs to that account only (owner, 2026-11-29): every read
+ * deletes a stored record whose label is not the signed-in user's, a change of
+ * account in this page drops what the page recorded for the previous one, and
+ * signing out, or a page shown with no signed-in user (an expired or revoked
+ * session), clears it. Entries hold only community ids and database times.
  *
  * It also remembers which community page this tab is on, so a visit is sent
  * only when a community is opened: never for older-posts pages or for
  * switching between its Posts and Members tabs (review P3-3).
  */
 
-const storageKey = "usp:opened-communities";
 /** How long an unconfirmed mark hides counts read after the list was loaded. */
 export const pendingGraceMilliseconds = 15_000;
 /** Bounded like the membership limit; the oldest entries go first. */
@@ -49,7 +51,11 @@ function readStored(expectedOwner: string): Map<string, Entry> {
   const stored = new Map<string, Entry>();
   try {
     const value: unknown = JSON.parse(window.sessionStorage.getItem(storageKey) ?? "null");
-    if (!value || typeof value !== "object" || (value as { owner?: unknown }).owner !== expectedOwner) return stored;
+    if (value === null) return stored;
+    if (typeof value !== "object" || (value as { owner?: unknown }).owner !== expectedOwner) {
+      deleteStoredOpenedCommunities(); // Another account's (or unreadable): never kept.
+      return stored;
+    }
     const rows = (value as { entries?: unknown }).entries;
     if (!Array.isArray(rows)) return stored;
     for (const row of rows.slice(-entryLimit)) {
@@ -57,7 +63,10 @@ function readStored(expectedOwner: string): Map<string, Entry> {
         !(row[2] === null || Number.isSafeInteger(row[2])) || !Number.isSafeInteger(row[3])) continue;
       stored.set(row[0], { confirmed: row[1], pendingUntil: row[2], lastLoadedAt: row[3] });
     }
-  } catch { /* Unreadable or unavailable storage: start empty. */ }
+  } catch {
+    // Unreadable record or unavailable storage: start empty, and delete what can be deleted.
+    deleteStoredOpenedCommunities();
+  }
   return stored;
 }
 
@@ -80,23 +89,24 @@ function update(id: string, change: (entry: Entry | undefined) => Entry) {
 
 /**
  * The signed-in user's opaque label. A record stored for another label is
- * discarded; anything this page recorded before the label was known is kept.
+ * deleted. What this page recorded before any label was known is kept; what it
+ * recorded under a different label is dropped, never carried over.
  */
 export function setOpenedCommunitiesOwner(label: string) {
   if (owner === label) return;
   const stored = readStored(label);
-  for (const [id, entry] of entries) stored.set(id, entry);
+  if (owner === null) for (const [id, entry] of entries) stored.set(id, entry);
   owner = label;
   entries = stored;
   persist();
 }
 
-/** Signing out (here or in another tab): forget everything this tab recorded. */
+/** Signing out (here or in another tab), or no signed-in user: forget everything this tab recorded. */
 export function clearOpenedCommunities() {
   entries = new Map();
   owner = null;
   currentCommunityPage = null;
-  try { window.sessionStorage.removeItem(storageKey); } catch { /* Nothing stored. */ }
+  deleteStoredOpenedCommunities();
   changed();
 }
 

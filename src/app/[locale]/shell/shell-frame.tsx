@@ -9,6 +9,7 @@ import { classNames } from "@/ui/class-names";
 import type { Viewer } from "./viewer";
 import { AccountMenu, HeaderSearch, HeaderSearchWithoutQuery, MobileBar, PrimaryNav } from "./shell-controls";
 import { NotificationsButton } from "./notifications-button";
+import { ForgetOpenedCommunities } from "./forget-opened-communities";
 import { HeaderPreferences } from "./frame-parts";
 import { HeaderBrand, ShellFooter, SkipLink } from "./frame-basics";
 import styles from "./shell.module.css";
@@ -56,6 +57,7 @@ export function ShellFrame({ locale, viewer, theme, refreshKey = "", children }:
           <main id="main-content" tabIndex={-1} className={styles.main}>{children}</main>
         </div>
         <ShellFooter locale={locale} />
+        {!account && <ForgetOpenedCommunities />}
         {showNav && <MobileBar locale={locale} />}
       </div>
     </ToastProvider>

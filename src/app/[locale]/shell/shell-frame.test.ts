@@ -11,6 +11,9 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(location.query),
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
 }));
+// Stands in for the effect-only component, so the static markup shows where it renders.
+vi.mock("./forget-opened-communities", () => ({ ForgetOpenedCommunities: () => createElement("i", { "data-forget-opened-communities": "" }) }));
+vi.mock("./forget-stored-opened-communities", () => ({ ForgetStoredOpenedCommunities: () => createElement("i", { "data-forget-stored-opened-communities": "" }) }));
 import { ShellFrame } from "./shell-frame";
 import { EntryFrame } from "./frame-parts";
 
@@ -62,6 +65,13 @@ describe.each(["en", "ar"] as const)("%s shell frame", locale => {
     const other = locale === "en" ? "ar" : "en";
     expect(render(locale, verified)).toContain(`href="/${other}/search?q=pointers&amp;tab=posts"`);
     location.query = "";
+  });
+  it("clears this tab's record of opened communities only on pages with no signed-in user", () => {
+    const forget = "data-forget-opened-communities";
+    expect(render(locale, verified)).not.toContain(forget);
+    expect(render(locale, { state: "anonymous" })).toContain(forget);
+    expect(render(locale, { state: "unavailable" })).toContain(forget);
+    expect(renderToStaticMarkup(createElement(EntryFrame, { locale, theme: null, children: null }))).toContain("data-forget-stored-opened-communities");
   });
   it("keeps the entry frame to brand, theme and language", () => {
     const html = renderToStaticMarkup(createElement(EntryFrame, { locale, theme: null, children: createElement("p", null, "page body") }));
