@@ -11,6 +11,7 @@ import { newCountBadge, newCountLabel, newCountText } from "../../src/i18n/new-c
 import { assertDatabaseIdentity, databaseUrl, readManifest } from "../../tools/database/targets";
 import { syntheticTokenFor } from "./synthetic-mail";
 import { newToken, sessionCookie } from "../../src/server/identity/policy";
+import { pressWhenReady } from "./keyboard-ready";
 test.use({ trace: "off", screenshot: "off", video: "off" });
 const origin = "http://127.0.0.1:3100";
 const post = (request: APIRequestContext, path: string, data: object, headers: Record<string, string> = {}) => request.post(path, { data, headers: { Origin: origin, ...headers } });
@@ -100,7 +101,7 @@ for (const locale of ["en", "ar"] as const) {
       await expect(memberPage.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
       await expect(memberPage.getByText(text.joinToPost, { exact: true })).toBeVisible();
       await expect(memberPage.getByRole("navigation", { name: text.sectionsLabel })).toHaveCount(0);
-      const join = memberPage.getByRole("button", { name: text.join, exact: true }); await join.focus(); await memberPage.keyboard.press("Enter");
+      await pressWhenReady(memberPage.getByRole("button", { name: text.join, exact: true }));
       await expect(status(memberPage, text.joinedDone)).toHaveCount(1);
       const leave = memberPage.getByRole("button", { name: text.leave, exact: true });
       await expect(leave).toBeFocused();
@@ -122,8 +123,8 @@ for (const locale of ["en", "ar"] as const) {
     await page.getByLabel(text.name, { exact: true }).fill(title);
     await page.getByLabel(text.description, { exact: true }).fill(description);
     const privateChoice = page.getByRole("radio", { name: text.private, exact: true });
-    await privateChoice.focus(); await page.keyboard.press("Space"); await expect(privateChoice).toBeChecked();
-    const submit = page.getByRole("button", { name: text.create, exact: true }); await submit.focus(); await page.keyboard.press("Enter");
+    await pressWhenReady(privateChoice, "Space"); await expect(privateChoice).toBeChecked();
+    await pressWhenReady(page.getByRole("button", { name: text.create, exact: true }));
     await expect(page.getByRole("heading", { level: 1, name: title, exact: true })).toBeVisible();
     const id = new URL(page.url()).pathname.split("/").at(-1)!;
     const other = await browser.newContext({ baseURL: origin }), otherPage = await other.newPage();
@@ -137,7 +138,7 @@ for (const locale of ["en", "ar"] as const) {
       await expect(listed.getByRole("heading", { name: title, exact: true })).toBeVisible();
       // Not readable yet: the name is not a link.
       await expect(listed.getByRole("link", { name: title, exact: true })).toHaveCount(0);
-      const request = listed.getByRole("button", { name: `${text.request} · ${title}`, exact: true }); await request.focus(); await otherPage.keyboard.press("Enter");
+      await pressWhenReady(listed.getByRole("button", { name: `${text.request} · ${title}`, exact: true }));
       await expect(status(otherPage, text.requestedDone)).toHaveCount(1);
       await expect(listed.getByText(text.pending, { exact: true })).toBeVisible();
       await expect(listed.getByRole("button", { name: `${text.cancel} · ${title}`, exact: true })).toBeFocused();
@@ -147,7 +148,7 @@ for (const locale of ["en", "ar"] as const) {
       // The owner approves from the members view.
       await page.goto(`/${locale}/communities/${id}?tab=members`);
       const approve = memberRow(page, "requests", otherId).getByRole("button", { name: `${text.approve} · ${text.userId}: ${otherId}`, exact: true });
-      await approve.focus(); await page.keyboard.press("Enter");
+      await pressWhenReady(approve);
       await expect(status(page, text.approvedDone)).toHaveCount(1);
       await expect(page.locator("#requests-heading")).toBeFocused();
       await expect(memberRow(page, "members", otherId)).toBeVisible();
@@ -165,7 +166,7 @@ for (const locale of ["en", "ar"] as const) {
       await expect(page).toHaveURL(new RegExp(`/${targetLocale}/communities/${id}\\?tab=members$`));
       await expect(page.locator("html")).toHaveAttribute("dir", targetLocale === "ar" ? "rtl" : "ltr");
       const remove = memberRow(page, "members", otherId).getByRole("button", { name: `${target.remove} · ${target.userId}: ${otherId}`, exact: true });
-      await remove.focus(); await page.keyboard.press("Enter");
+      await pressWhenReady(remove);
       await expect(status(page, target.removedDone)).toHaveCount(1);
       await expect(page.locator("#members-heading")).toBeFocused();
       await expect.poll(async () => (await other.request.get(`/api/communities/${id}`)).status()).toBe(404);
@@ -249,7 +250,7 @@ for (const locale of ["en", "ar"] as const) {
       await expect(members.locator("[data-member-row]")).toHaveCount(1); // the owner
       // Rejected and approved requesters leave the pending list.
       const reject = memberRow(page, "requests", rejectedId).getByRole("button", { name: `${text.reject} · ${text.userId}: ${rejectedId}`, exact: true });
-      await reject.focus(); await page.keyboard.press("Enter");
+      await pressWhenReady(reject);
       await expect(status(page, text.rejectedDone)).toHaveCount(1);
       await expect(memberRow(page, "requests", rejectedId)).toHaveCount(0);
       await expect(page.locator("[data-member-row]").filter({ hasText: rejectedId })).toHaveCount(0);
@@ -315,7 +316,7 @@ for (const locale of ["en", "ar"] as const) {
         await expect(identifier).toHaveText(person.userId); await expect(identifier).toBeVisible();
         await expect(row).toContainText(index < 2 ? text.noDisplayName : "أحمد Alex");
         const approve = row.getByRole("button", { name: `${text.approve} · ${text.userId}: ${person.userId}`, exact: true });
-        await expect(approve).toBeVisible(); await approve.focus(); await expect(approve).toBeFocused(); await page.keyboard.press("Enter");
+        await expect(approve).toBeVisible(); await pressWhenReady(approve);
         await expect(memberRow(page, "members", person.userId).getByRole("button", { name: `${text.remove} · ${text.userId}: ${person.userId}`, exact: true })).toBeVisible();
         expected[index].status = "MEMBER";
         expect(await listing()).toEqual(expect.arrayContaining(expected));
@@ -325,7 +326,7 @@ for (const locale of ["en", "ar"] as const) {
       for (const person of people) {
         const row = memberRow(page, "members", person.userId);
         const remove = row.getByRole("button", { name: `${text.remove} · ${text.userId}: ${person.userId}`, exact: true });
-        await remove.focus(); await expect(remove).toBeFocused(); await page.keyboard.press("Enter");
+        await pressWhenReady(remove);
         await expect(row).toHaveCount(0);
         expected.splice(expected.findIndex((item) => item.userId === person.userId), 1);
         expect(await listing()).toHaveLength(expected.length);
@@ -452,7 +453,7 @@ for (const locale of ["en", "ar"] as const) {
       await page.goto(`/${locale}/communities/${id}`);
       await expectDeniedSummary(page, locale, name, description, "request");
       const request = page.locator("[data-denied-summary]").getByRole("button", { name: text.request, exact: true });
-      await expect(request).toBeEnabled(); await request.focus(); await page.keyboard.press("Enter");
+      await pressWhenReady(request);
       await expect(status(page, text.requestedDone)).toHaveCount(1);
       await expectDeniedSummary(page, locale, name, description, "pending");
       expect((await outsider.request.get(`/api/communities/${id}`)).status()).toBe(404);
@@ -462,7 +463,7 @@ for (const locale of ["en", "ar"] as const) {
       const memberPage = await member.newPage();
       await memberPage.goto(`/${locale}/communities/${id}`);
       const leave = memberPage.getByRole("button", { name: text.leave, exact: true });
-      await expect(leave).toBeEnabled(); await leave.focus(); await memberPage.keyboard.press("Enter");
+      await pressWhenReady(leave);
       await expect(status(memberPage, text.leftDone)).toHaveCount(1);
       await expect(denied(memberPage, locale)).toBeFocused();
       await expectDeniedSummary(memberPage, locale, name, description, "request");
@@ -621,17 +622,17 @@ for (const locale of ["en", "ar"] as const) {
     await expect(page).toHaveURL(`${origin}/${locale}/profile`);
     await expect(name).toHaveValue(suggestion);
     const save = page.getByRole("button", { name: identity.save, exact: true }), feedback = page.locator("#identity-feedback");
-    await name.fill(" "); await save.focus(); await page.keyboard.press("Enter");
+    await name.fill(" "); await pressWhenReady(save);
     await expect(feedback).toHaveText(identity.invalidName); await expect(feedback).toBeFocused();
     await expect(communities).toBeVisible();
     await name.fill("أحمد Onboarding 😀");
     await page.route("**/api/people/profile", (route) => route.fulfill({ status: 503, contentType: "application/json", body: '{"ok":false}' }));
-    await save.focus(); await page.keyboard.press("Enter");
+    await pressWhenReady(save);
     await expect(feedback).toHaveText(identity.failed); await expect(feedback).toBeFocused();
     expect(await (await context.request.get("/api/communities")).json()).toMatchObject({ canCreate: false });
     await expect(communities).toBeVisible();
     await page.unroute("**/api/people/profile");
-    await save.focus(); await page.keyboard.press("Enter");
+    await pressWhenReady(save);
     await expect(feedback).toHaveText(identity.saved); await expect(feedback).toBeFocused();
     await expect(communities).toBeVisible();
     await expect(page.locator("html")).toHaveAttribute("data-onboarding-document", "same-document");

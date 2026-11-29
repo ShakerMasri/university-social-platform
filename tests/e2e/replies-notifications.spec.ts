@@ -9,6 +9,7 @@ import { replyText } from "../../src/i18n/replies";
 import { commentText } from "../../src/i18n/comments";
 import { notificationText } from "../../src/i18n/notifications";
 import { paginationText } from "../../src/i18n/pagination";
+import { pressWhenReady } from "./keyboard-ready";
 
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
@@ -80,9 +81,7 @@ for (const locale of ["en", "ar"] as const) {
       const page = await context.newPage(); await page.setViewportSize({ width: 360, height: 800 }); await page.goto(`/${locale}/notifications`);
       await expect(page.getByRole("heading", { name: text.title, exact: true })).toBeVisible();
       const newest = page.locator(`#notification-${inbox.items[0].id}`);
-      // Disabled until hydrated: wait for it before using the keyboard (as click() would).
-      const open = newest.getByRole("button", { name: text.open });
-      await expect(open).toBeEnabled(); await open.focus(); await page.keyboard.press("Enter");
+      await pressWhenReady(newest.getByRole("button", { name: text.open }));
       await expect(page).toHaveURL(new RegExp(`notification=${inbox.items[0].id}`));
       await expect(page.locator(`#comment-${root}`)).toBeVisible(); await expect(page.locator(`#comment-${reply}`)).toContainText("Deep linked reply رد");
       await expect(page.getByRole("button", { name: replyText[locale].first, exact: true })).toBeVisible();

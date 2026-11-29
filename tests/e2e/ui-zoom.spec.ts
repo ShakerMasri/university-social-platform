@@ -8,6 +8,7 @@ import { communityText } from "../../src/i18n/communities";
 import { identityText } from "../../src/i18n/identity";
 import { searchText } from "../../src/i18n/search";
 import { messagingText } from "../../src/i18n/messaging";
+import { uiText } from "../../src/i18n/ui";
 
 async function messagingPeer() {
   const manifest = readManifest(), name = process.env.M2_BROWSER_DATABASE;
@@ -141,9 +142,15 @@ for (const locale of ["en", "ar"] as const) {
         await setBrowserZoom(worker, factor);
         const measurement = await expectZoomMeasurement(page, baseline, factor);
         console.log(`${locale} native zoom ${factor * 100}%: ${JSON.stringify(measurement)}`);
-        for (const path of ["", "signin", "verify", "profile", "communities", `communities/${id}`, `communities/${id}/posts/${postId}`, "notifications", "search", `search?tab=posts&community=${id}`, "search?tab=people", `people/${directoryId}`, "messages", `messages/${conversationId}`]) {
+        // Stage 2 views whose page renders an h1 in every state: each also checks it shows the intended one.
+        const membersView = `communities/${id}?tab=members`, noAccess = `communities/${randomUUID()}`, communitySearch = "search?tab=communities&q=Zoom";
+        for (const path of ["", "signin", "verify", "profile", "communities", `communities/${id}`, membersView, noAccess, `communities/${id}/posts/${postId}`, "notifications", "search", `search?tab=posts&community=${id}`, "search?tab=people", communitySearch, `people/${directoryId}`, "messages", `messages/${conversationId}`]) {
           await page.goto(`/${locale}/${path}`);
           await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+          if (path === membersView) await expect(page.locator("#requests-heading")).toBeVisible();
+          if (path === noAccess) await expect(page.getByRole("heading", { level: 1, name: uiText[locale].deniedTitle, exact: true })).toBeVisible();
+          // Each locale's run creates its own "Zoom مجتمع دراسة", so the other locale's may be listed too.
+          if (path === communitySearch) await expect(page.locator('[data-search-result="community"]').filter({ hasText: "Zoom مجتمع دراسة" }).first()).toBeVisible();
           if (path.startsWith("messages/")) {
             await expect(page.locator(".message-history")).toBeVisible();
             await page.getByLabel(messagingText[locale].body, { exact: true }).fill("Zoom message رسالة");

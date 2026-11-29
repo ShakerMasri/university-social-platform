@@ -11,6 +11,7 @@ import { homeText } from "../../src/i18n/home";
 import { postText } from "../../src/i18n/posts";
 import { shellText } from "../../src/i18n/shell";
 import { notificationText } from "../../src/i18n/notifications";
+import { pressWhenReady } from "./keyboard-ready";
 test.use({ trace: "off", screenshot: "off", video: "off" });
 const origin = "http://127.0.0.1:3100";
 const write = (request: APIRequestContext, path: string, data: object) => request.post(path, { data, headers: { Origin: origin } });
@@ -563,8 +564,7 @@ for (const locale of ["en", "ar"] as const) {
 
       await page.goto(`/${locale}`);
       const start = composer(page, locale).getByRole("button", { name: home.startPost, exact: true });
-      // Disabled until hydrated, as the other composer tests already wait for.
-      await expect(start).toBeEnabled(); await start.focus(); await page.keyboard.press("Enter");
+      await pressWhenReady(start);
       await expect(picker(page, locale)).toBeFocused();
       const labels = await optionLabels(page, locale);
       expect(labels[0]).toBe(home.chooseCommunity);

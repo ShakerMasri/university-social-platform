@@ -16,6 +16,7 @@ import { communityText } from "../../src/i18n/communities";
 import { homeText } from "../../src/i18n/home";
 import { postText } from "../../src/i18n/posts";
 import { openNotificationsFromShell, openProfileFromShell } from "./shell-navigation";
+import { pressWhenReady } from "./keyboard-ready";
 
 // UI rebuild Stage 1: the app shell (header, navigation, mobile bar,
 // notifications preview, account menu) and the localized 404 pages.
@@ -86,7 +87,7 @@ for (const locale of locales) {
     await signIn(context);
     await page.goto(`/${locale}/communities`);
     const trigger = page.getByRole("button", { name: text.account, exact: true });
-    await trigger.focus(); await page.keyboard.press("Enter");
+    await pressWhenReady(trigger);
     const menu = page.getByRole("menu", { name: text.account, exact: true });
     await expect(menu.getByRole("menuitem", { name: text.profileSettings, exact: true })).toBeFocused();
     await page.keyboard.press("Escape");
@@ -122,7 +123,7 @@ for (const locale of locales) {
       await page.goto(`/${locale}/communities`);
       const bell = page.getByRole("button", { name: text.notificationsUnread.replace("{count}", (1).toLocaleString(locale)), exact: true });
       await expect(bell).toHaveAttribute("aria-expanded", "false");
-      await bell.focus(); await page.keyboard.press("Enter");
+      await pressWhenReady(bell);
       await expect(bell).toHaveAttribute("aria-expanded", "true");
       const preview = page.getByRole("region", { name: text.notificationsPreview, exact: true });
       const item = preview.getByRole("button").filter({ hasText: title });
@@ -270,7 +271,7 @@ for (const locale of locales) {
     await expect(bar.getByRole("link", { name: text.search, exact: true })).toHaveAttribute("href", `/${locale}/search`);
     await fits(page);
     const more = bar.getByRole("button", { name: text.more, exact: true });
-    await more.focus(); await page.keyboard.press("Enter");
+    await pressWhenReady(more);
     const dialog = page.getByRole("dialog", { name: text.moreTitle, exact: true });
     await expect(dialog.getByRole("link", { name: text.profileSettings, exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
