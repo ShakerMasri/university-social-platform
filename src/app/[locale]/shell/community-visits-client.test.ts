@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+// No DOM here: effects run at once when a component is called, so the clearing
+// components can be exercised as the shell and the entry frame use them.
+vi.mock("react", async (importOriginal) => ({ ...await importOriginal<typeof import("react")>(), useEffect: (effect: () => void) => { effect(); } }));
 import { clearOpenedCommunities, enterCommunityPage, followPathname, pendingGraceMilliseconds, resetOpenedCommunitiesForTests, setOpenedCommunitiesOwner, visibleCount } from "./community-visits-client";
+import { ForgetOpenedCommunities } from "./forget-opened-communities";
+import { ForgetStoredOpenedCommunities } from "./forget-stored-opened-communities";
 
 function memoryStorage() {
   const values = new Map<string, string>();
@@ -111,11 +116,19 @@ describe("the record belongs to one account in this tab", () => {
     expect(visibleCount("a", 3, 4000)).toBe(0);
     expect(storage.values.get("usp:opened-communities")).toContain('"a"');
   });
-  it("is cleared, with nothing left in storage, when a page shows no signed-in user (expired session)", async () => {
+  it("is cleared by the shell's component when a page shows no signed-in user (expired session), with nothing left in storage", async () => {
     enterCommunityPage("a", 1000); await settle();
-    clearOpenedCommunities(); // what ForgetOpenedCommunities does on such a page
+    expect(storage.values.has("usp:opened-communities")).toBe(true);
+    ForgetOpenedCommunities(); // rendered by the shell for an anonymous or unchecked session
+    expect(storage.values.has("usp:opened-communities")).toBe(false);
+    expect(visibleCount("a", 3, 4000)).toBe(3); // this page's copy is gone too
     setOpenedCommunitiesOwner("USER-A"); // the same account signs in again
     expect(visibleCount("a", 3, 4000)).toBe(3);
+  });
+  it("is deleted from storage by the sign-in and verify pages' component", async () => {
+    enterCommunityPage("a", 1000); await settle();
+    ForgetStoredOpenedCommunities();
+    expect(storage.values.has("usp:opened-communities")).toBe(false);
   });
   it("ignores and deletes a malformed stored record", () => {
     storage.setItem("usp:opened-communities", "not json");
