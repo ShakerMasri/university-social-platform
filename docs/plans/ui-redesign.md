@@ -652,6 +652,23 @@ On sign-in and verify, +9.0 KiB is the theme and language switches, plus the new
 
 Newest first; filled by /handoff and /review-checkpoint.
 
+### 2026-11-29 — Session 10 — main merged in (minimatch fix)
+- **State:** in progress · branch `feat/ui-redesign` at `866bfaf` (merge of `origin/main` at `21d4bf5`, not pushed) · uncommitted: `.claude/settings.json`, this entry
+- **Minimatch fix (separate session, `fix/minimatch-audit` at `8bef3dd`, merged to `main` as PR #23 by the owner):**
+  - Review: 0 P1, 1 P2 (a stale audit-exception line in the README), 1 P3 (old versions in the notices; two "current" lines in the brief). Both fixed before the commit; no re-review.
+  - Checks on that branch: `npm audit` (only the `prisma` → `@prisma/config` → `effect` chain left), lint, typecheck, unit tests 346 passed + 1 skipped, build.
+  - Correction on prisma → effect: `prisma` is already a devDependency. `effect` reaches production through `@prisma/client` → `prisma` (an optional peer dependency), so moving `prisma` to devDependencies would not remove it. The finding stays open, as recorded in the brief.
+- **Done this session:**
+  - `.claude/settings.json`: deny rules for `gh pr merge*`, `gh repo delete*` and `gh api*` (owner: opening PRs is allowed; merging is always the owner's decision; raw API calls are not needed and would bypass the other two).
+  - `866bfaf`: `origin/main` merged into `feat/ui-redesign` (owner approved in this session). One conflict, in `docs/project-brief.md`'s "Updated" paragraph: main's wording (minimatch exception closed) kept, with this branch's date 2026-11-29. The resolved file was diffed against both sides: no other difference. `package.json`, `package-lock.json`, README, notices and license files merged without conflict.
+- **Checks (after the merge, Node 24.21.0 / npm 11.19.0):**
+  - `npm ci` → installed; minimatch 11.0.9; `npm audit` → 3 high, all in the `effect` chain (same as `main`)
+  - `npm run lint`, `npm run typecheck` → passed
+  - `npm test` → 607 passed, 1 skipped
+  - `npm run build` → passed
+  - not run: database and browser suites (tooling-only change from `main`)
+- **Next step:** Stage 2 "Done when" check (AC 1, 4 and 5 for the Stage 2 pages, and the feed revalidation cases), then the shared "wait until ready" test helper with the feed flake watch.
+
 ### 2026-11-29 — Session 9 — Part (a) privacy fix for the per-tab visit record
 - **State:** done · branch `feat/ui-redesign` at `b85ed9b`, pushed · uncommitted: `docs/plans/ui-redesign.md` and `docs/project-brief.md` (this handoff)
 - **Done:** `77ed57b` "fix(ui): discard another user's opened-communities record on read" (third review P3-1, P3-2 of part (a)):
