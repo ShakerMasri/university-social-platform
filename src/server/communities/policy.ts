@@ -1,6 +1,17 @@
 export const communityPageSize = 20;
 /** Most memberships (any status) one user may hold; joining and creating refuse beyond it. */
 export const membershipLimit = 500;
+/** "N new" (plan C4): the query counts at most this many posts per community. */
+export const newPostCountLimit = 100;
+/** Counts above this display as "99+". */
+export const newPostDisplayLimit = 99;
+/** The navigation lists this many of the viewer's communities before "See all". */
+export const navCommunityLimit = 10;
+/** A database time in milliseconds sent back by the client (a posts list's `loadedAt`). */
+export function databaseTime(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0 || value > 8_640_000_000_000_000) throw new Error("Invalid time");
+  return value;
+}
 export type CommunityInput = { name: string; description: string; visibility: "PUBLIC" | "PRIVATE" };
 export type MembershipAction = "join" | "leave" | "approve" | "remove";
 

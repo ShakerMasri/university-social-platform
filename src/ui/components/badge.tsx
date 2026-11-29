@@ -13,15 +13,16 @@ export function Badge({ tone = "neutral", icon, children, className }: { tone?: 
 /**
  * A numeric count, capped for display (for example "99+"). The visible number
  * is decorative; `label` is the full accessible text, such as "3 unread".
- * Renders nothing for zero.
+ * Without `label` the caller puts that text elsewhere (for example inside a
+ * link's name, so it reads without a break). Renders nothing for zero.
  */
-export function CountBadge({ count, label, locale, cap = 99, className }: { count: number; label: string; locale: string; cap?: number; className?: string }) {
+export function CountBadge({ count, label, locale, cap = 99, className }: { count: number; label?: string; locale: string; cap?: number; className?: string }) {
   const text = formatCount(count, locale, cap);
   if (!text) return null;
   return (
     <span className={classNames(styles.badge, styles.count, className)}>
       <span aria-hidden="true">{text}</span>
-      <span className="ui-visually-hidden">{label}</span>
+      {label && <span className="ui-visually-hidden">{label}</span>}
     </span>
   );
 }

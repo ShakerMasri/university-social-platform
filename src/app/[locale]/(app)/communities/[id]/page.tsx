@@ -20,6 +20,7 @@ import { Composer } from "../../home/composer";
 import { RoleBadge, VisibilityBadge } from "../community-card";
 import { MembershipButton } from "../membership-button";
 import { CommunityPosts } from "./community-posts";
+import { CommunityPageVisit } from "./community-page-visit";
 import { MembersView } from "./members-view";
 import { readCommunityView } from "./community-view";
 import { DeniedCommunitySummary } from "./denied-summary";
@@ -136,6 +137,8 @@ export default async function CommunityPage({ params, searchParams }: { params: 
         ]} />
       )}
 
+      {/* Opening a community records the visit for its "N new" count: members, first page of Posts only. */}
+      <CommunityPageVisit communityId={id} loadedAt={view === "posts" && posts && !postAfter && community.membership === "MEMBER" ? posts.loadedAt : undefined} />
       {view === "members" && requests && members
         ? <MembersView locale={locale} communityId={id} requests={requests} members={members} requestsAfter={requestsAfter} membersAfter={after} />
         : posts && (

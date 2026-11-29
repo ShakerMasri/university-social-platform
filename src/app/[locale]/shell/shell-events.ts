@@ -57,3 +57,41 @@ export function onDisplayName(listener: (name: string) => void) {
   window.addEventListener(displayNameEvent, handler);
   return () => window.removeEventListener(displayNameEvent, handler);
 }
+
+const communityCountsEvent = "usp:community-counts";
+
+type CommunityCounts = { counts: Readonly<Record<string, number>>; countedAt: number };
+
+/**
+ * A page just read the server's "N new" counts (the Communities page), at
+ * server time `countedAt`. The navigation keeps whichever read is newer.
+ */
+export function announceCommunityCounts(counts: Readonly<Record<string, number>>, countedAt: number) {
+  window.dispatchEvent(new CustomEvent<CommunityCounts>(communityCountsEvent, { detail: { counts, countedAt } }));
+}
+
+export function onCommunityCounts(listener: (counts: ReadonlyMap<string, number>, countedAt: number) => void) {
+  const handler = (event: Event) => {
+    const detail = (event as CustomEvent<unknown>).detail as Partial<CommunityCounts> | null;
+    if (!detail || typeof detail !== "object" || !Number.isSafeInteger(detail.countedAt)) return;
+    const raw = detail.counts;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+    const counts = new Map<string, number>();
+    for (const [id, count] of Object.entries(raw)) if (Number.isSafeInteger(count) && (count as number) >= 0) counts.set(id, count as number);
+    listener(counts, detail.countedAt!);
+  };
+  window.addEventListener(communityCountsEvent, handler);
+  return () => window.removeEventListener(communityCountsEvent, handler);
+}
+
+const communitiesChangedEvent = "usp:communities-changed";
+
+/** The viewer's own community list changed without a refresh (a community was created). */
+export function announceCommunitiesChanged() {
+  window.dispatchEvent(new Event(communitiesChangedEvent));
+}
+
+export function onCommunitiesChanged(listener: () => void) {
+  window.addEventListener(communitiesChangedEvent, listener);
+  return () => window.removeEventListener(communitiesChangedEvent, listener);
+}

@@ -32,6 +32,7 @@ model User {
   secondConversations DirectConversation[] @relation("DirectSecond")
   initiatedConversations DirectConversation[] @relation("DirectInitiator")
   directMessages DirectMessage[]
+  communityVisits CommunityVisit[]
 
   // The composite foreign key binds every challenge to the current email.
   @@unique([id, emailKey])
@@ -102,6 +103,7 @@ model Community {
   owner       User @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   memberships CommunityMembership[]
   posts       Post[]
+  visits      CommunityVisit[]
 
   @@index([createdAt, id])
 }
@@ -116,6 +118,20 @@ model CommunityMembership {
 
   @@id([communityId, userId])
   @@index([userId, status])
+}
+
+// When a current member last opened a community, used only for that
+// member's own "N new" counts (plan C4, owner 2026-11-29). Never shown to
+// anyone else. Deleted with the membership, the user or the community.
+model CommunityVisit {
+  userId       String    @db.Uuid
+  communityId  String    @db.Uuid
+  lastViewedAt DateTime  @db.Timestamptz(3)
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  community    Community @relation(fields: [communityId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@id([userId, communityId])
+  @@index([communityId])
 }
 
 enum PostType {

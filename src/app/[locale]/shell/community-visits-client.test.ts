@@ -1,0 +1,97 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearOpenedCommunities, enterCommunityPage, followPathname, pendingGraceMilliseconds, resetOpenedCommunitiesForTests, setOpenedCommunitiesOwner, visibleCount } from "./community-visits-client";
+
+function memoryStorage() {
+  const values = new Map<string, string>();
+  return {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+    removeItem: (key: string) => { values.delete(key); },
+    values,
+  };
+}
+const reply = (body: object, ok = true) => Promise.resolve({ ok, json: () => Promise.resolve(body) });
+let storage: ReturnType<typeof memoryStorage>;
+let fetchMock: ReturnType<typeof vi.fn>;
+beforeEach(() => {
+  storage = memoryStorage();
+  vi.stubGlobal("window", { sessionStorage: storage });
+  fetchMock = vi.fn(() => reply({ ok: true, advanced: true, savedAt: 5000 }));
+  vi.stubGlobal("fetch", fetchMock);
+  resetOpenedCommunitiesForTests();
+  setOpenedCommunitiesOwner("USER-A");
+});
+afterEach(() => { vi.unstubAllGlobals(); resetOpenedCommunitiesForTests(); });
+const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+const sent = () => fetchMock.mock.calls.map(([, init]) => JSON.parse((init as RequestInit).body as string));
+
+describe("counts hidden after this tab opened a community", () => {
+  it("hides counts read before the visit was saved, at once and then up to the confirmed time", async () => {
+    enterCommunityPage("a", 1000);
+    expect(sent()).toEqual([{ loadedAt: 1000 }]);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/communities/a/viewed");
+    expect(visibleCount("a", 3, 1000 + pendingGraceMilliseconds)).toBe(0);
+    expect(visibleCount("b", 3, 1000)).toBe(3);
+    await settle();
+    expect(visibleCount("a", 3, 5000)).toBe(0);
+    expect(visibleCount("a", 3, 5001)).toBe(3);
+  });
+  it("keeps hiding for the grace period when the mark is refused, and fails quietly", async () => {
+    fetchMock.mockImplementationOnce(() => reply({ ok: false }, false));
+    enterCommunityPage("a", 1000);
+    await settle();
+    expect(visibleCount("a", 3, 2000)).toBe(0);
+    expect(visibleCount("a", 3, 1001 + pendingGraceMilliseconds)).toBe(3);
+  });
+  it("lets a cached older page re-send its time without hiding newer counts again", async () => {
+    enterCommunityPage("a", 1000); await settle(); // confirmed at 5000
+    followPathname("/en/communities");
+    fetchMock.mockImplementationOnce(() => reply({ ok: true, advanced: false, savedAt: 9000 }));
+    enterCommunityPage("a", 1000); // Back restores the same list
+    await settle();
+    expect(sent()).toEqual([{ loadedAt: 1000 }, { loadedAt: 1000 }]);
+    expect(visibleCount("a", 2, 6000)).toBe(2); // a post made since is still new
+  });
+  it("records nothing for older-posts pages, the Members tab, or switching tabs within the same community", () => {
+    enterCommunityPage("a"); // Members tab, or an older-posts page: no loadedAt
+    enterCommunityPage("a", 1000); // back to Posts on the same community
+    followPathname("/en/communities/a");
+    enterCommunityPage("a", 1000);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it("records a visit again after leaving the community's page", () => {
+    enterCommunityPage("a", 1000);
+    followPathname("/en/communities/a/posts/p");
+    enterCommunityPage("a", 2000);
+    followPathname("/en"); enterCommunityPage("b", 3000);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("the record belongs to one account in this tab", () => {
+  it("keeps it across a full load for the same account", async () => {
+    enterCommunityPage("a", 1000); await settle();
+    resetOpenedCommunitiesForTests(); setOpenedCommunitiesOwner("USER-A");
+    expect(visibleCount("a", 3, 4000)).toBe(0);
+  });
+  it("is cleared by signing out", async () => {
+    enterCommunityPage("a", 1000); await settle();
+    clearOpenedCommunities();
+    expect(storage.values.size).toBe(0);
+    expect(visibleCount("a", 3, 4000)).toBe(3);
+  });
+  it("is never read by a different account in the same tab", async () => {
+    enterCommunityPage("a", 1000); await settle();
+    resetOpenedCommunitiesForTests(); setOpenedCommunitiesOwner("USER-B");
+    expect(visibleCount("a", 3, 4000)).toBe(3);
+    expect(storage.values.get("usp:opened-communities")).toBe(JSON.stringify({ owner: "USER-B", entries: [] }));
+  });
+  it("ignores a malformed stored record", () => {
+    storage.setItem("usp:opened-communities", "not json");
+    resetOpenedCommunitiesForTests(); setOpenedCommunitiesOwner("USER-A");
+    expect(visibleCount("a", 3, 1)).toBe(3);
+    storage.setItem("usp:opened-communities", JSON.stringify({ owner: "USER-A", entries: [["a", "x", null, 1], [1, 2, null, 3], "z"] }));
+    resetOpenedCommunitiesForTests(); setOpenedCommunitiesOwner("USER-A");
+    expect(visibleCount("a", 3, 1)).toBe(3);
+  });
+});

@@ -45,7 +45,10 @@ export function listPosts(db: PrismaClient, token: unknown, value: unknown, curs
     ] } : {}) }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: postPageSize + 1, select: projection });
     const visible = rows.slice(0, postPageSize), votes = await voteSummaries(tx, "post", visible, userId, membership);
     const items = visible.map(row => publicPost(row, votes.get(row.id)!));
-    return { items, next: rows.length > postPageSize ? items.at(-1)!.id : null,
+    // The database clock at the start of this read, the clock post times use:
+    // a visit saved with it never hides a post this list could not show (plan C4).
+    const [{ now }] = await tx.$queryRaw<{ now: Date }[]>`SELECT now() AS now`;
+    return { items, next: rows.length > postPageSize ? items.at(-1)!.id : null, loadedAt: now.getTime(),
       canPost: membership && Boolean(await tx.profile.findUnique({ where: { userId }, select: { userId: true } })),
       canAnnounce: community.ownerId === userId };
   });

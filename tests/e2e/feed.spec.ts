@@ -563,7 +563,8 @@ for (const locale of ["en", "ar"] as const) {
 
       await page.goto(`/${locale}`);
       const start = composer(page, locale).getByRole("button", { name: home.startPost, exact: true });
-      await start.focus(); await page.keyboard.press("Enter");
+      // Disabled until hydrated, as the other composer tests already wait for.
+      await expect(start).toBeEnabled(); await start.focus(); await page.keyboard.press("Enter");
       await expect(picker(page, locale)).toBeFocused();
       const labels = await optionLabels(page, locale);
       expect(labels[0]).toBe(home.chooseCommunity);

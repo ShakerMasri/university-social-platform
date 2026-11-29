@@ -5,6 +5,7 @@ import type { Locale } from "@/i18n/locales";
 import { communityText } from "@/i18n/communities";
 import { communityId, communityInput } from "@/server/communities/policy";
 import { useHydrated } from "@/app/use-hydrated";
+import { announceCommunitiesChanged } from "@/app/[locale]/shell/shell-events";
 import { Button, ButtonLink } from "@/ui/components/button";
 import { TextField } from "@/ui/components/field";
 import styles from "../communities.module.css";
@@ -60,7 +61,7 @@ export function CreateCommunityForm({ locale }: { locale: Locale }) {
         const result = await response.json() as { id?: unknown };
         let id: string | undefined;
         try { id = communityId(result.id); } catch { /* Unexpected answer: treated as a failure below. */ }
-        if (id) { created.current = true; router.push(`/${locale}/communities/${id}`); return; }
+        if (id) { created.current = true; announceCommunitiesChanged(); router.push(`/${locale}/communities/${id}`); return; }
       }
       setMessage(response.status === 429 ? text.rate : response.status === 403 ? text.needName : text.failed);
       focus("message");

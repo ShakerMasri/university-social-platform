@@ -1,4 +1,5 @@
 import type { Locale } from "@/i18n/locales";
+import { sortByName } from "@/i18n/community-order";
 import { communityId, membershipLimit } from "@/server/communities/policy";
 import { normalizeArchiveText } from "@/server/archive/normalize";
 import type { listMemberCommunities } from "@/server/communities/service";
@@ -24,10 +25,9 @@ export function memberCommunitiesResponse(value: unknown): MemberCommunity[] {
   return items;
 }
 
-/** Alphabetical for the reader's language. */
-export function sortCommunities(items: readonly MemberCommunity[], locale: Locale) {
-  const collator = new Intl.Collator(locale, { sensitivity: "base", numeric: true });
-  return [...items].sort((a, b) => collator.compare(a.name, b.name) || (a.id < b.id ? -1 : 1));
+/** Alphabetical for the reader's language (the shared comparator). */
+export function sortCommunities<T extends MemberCommunity>(items: readonly T[], locale: Locale): T[] {
+  return sortByName(items, locale);
 }
 
 /** Communities whose name contains every typed word (Arabic and Latin folded as in search). */

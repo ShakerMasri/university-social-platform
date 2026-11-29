@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { Locale } from "@/i18n/locales";
 import { readThemePreference } from "@/ui/server-theme";
 import { loadViewer } from "./viewer";
+import { randomUUID } from "node:crypto";
 import { ShellFrame } from "./shell-frame";
 
 /**
@@ -14,5 +15,7 @@ import { ShellFrame } from "./shell-frame";
 export async function AppShell({ locale, children }: { locale: Locale; children: ReactNode }) {
   const viewer = await loadViewer();
   const theme = await readThemePreference();
-  return <ShellFrame locale={locale} viewer={viewer} theme={theme}>{children}</ShellFrame>;
+  // New on every server render of the shell (a full load or router.refresh()),
+  // unchanged across client navigations: "My communities" reloads on it.
+  return <ShellFrame locale={locale} viewer={viewer} theme={theme} refreshKey={randomUUID()}>{children}</ShellFrame>;
 }

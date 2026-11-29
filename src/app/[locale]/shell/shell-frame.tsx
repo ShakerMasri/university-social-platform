@@ -17,10 +17,11 @@ import styles from "./shell.module.css";
  * The page frame's markup, with no data loading. The header shows only what
  * the viewer state allows: account controls for a verified session, Sign in
  * for an anonymous visitor, and neither when the session could not be
- * checked.
+ * checked. `refreshKey` changes on each server render of the shell, so the
+ * navigation's "My communities" knows when to reload.
  */
-export function ShellFrame({ locale, viewer, theme, children }: {
-  locale: Locale; viewer: Viewer; theme: Theme | null; children: ReactNode;
+export function ShellFrame({ locale, viewer, theme, refreshKey = "", children }: {
+  locale: Locale; viewer: Viewer; theme: Theme | null; refreshKey?: string; children: ReactNode;
 }) {
   const text = shellText[locale];
   const account = viewer.state === "verified" ? viewer : null;
@@ -51,7 +52,7 @@ export function ShellFrame({ locale, viewer, theme, children }: {
           </div>
         </header>
         <div className={classNames(styles.body, showNav && styles.withNav)}>
-          {showNav && <PrimaryNav locale={locale} />}
+          {showNav && <PrimaryNav locale={locale} refreshKey={refreshKey} />}
           <main id="main-content" tabIndex={-1} className={styles.main}>{children}</main>
         </div>
         <ShellFooter locale={locale} />

@@ -7,6 +7,7 @@ import { homeText } from "../../src/i18n/home";
 import { postText } from "../../src/i18n/posts";
 import { uiText } from "../../src/i18n/ui";
 import { shellText } from "../../src/i18n/shell";
+import { newCountBadge, newCountLabel, newCountText } from "../../src/i18n/new-counts";
 import { assertDatabaseIdentity, databaseUrl, readManifest } from "../../tools/database/targets";
 import { syntheticTokenFor } from "./synthetic-mail";
 import { newToken, sessionCookie } from "../../src/server/identity/policy";
@@ -812,5 +813,254 @@ test("adversarial: stored HTML and script payloads remain inert when another use
       await page.goto(`/${locale}/communities/${id}`);
       await expect(page.getByRole("main")).toContainText(description);
     }
+    // As a member, the name is also listed in the navigation, still as text.
+    await join(reader, id);
+    await page.goto("/en/communities");
+    await expect(myCommunities(page, "en").getByRole("link", { name, exact: true })).toBeVisible();
+    expect(await page.locator("nav img, nav script, nav [onerror], nav [onload]").count()).toBe(0);
+    expect(executed).toBe(false);
   } finally { await reader.close(); }
+});
+
+// Stage 2 part (a): "N new" counts and the navigation's "My communities"
+// (plan C4, owner decisions 2026-11-27 to 2026-11-29).
+const myCommunities = (page: Page, locale: "en" | "ar") => page.getByRole("navigation", { name: newCountText[locale].myCommunities, exact: true });
+const yoursSection = (page: Page) => page.locator('section[aria-labelledby="yours-heading"]');
+const spokenCount = (locale: "en" | "ar", count: number) => `${newCountText[locale].separator}${newCountLabel(count, locale)}`;
+const visitRows = (userId: string, communityId: string) => fixture(async (client) =>
+  Number((await client.query('SELECT count(*) FROM "CommunityVisit" WHERE "userId" = $1 AND "communityId" = $2', [userId, communityId])).rows[0].count));
+const newPost = async (context: BrowserContext, id: string, title = `Count منشور ${randomUUID().slice(0, 6)}`) =>
+  expect((await post(context.request, `/api/communities/${id}/posts`, { requestId: randomUUID(), type: "DISCUSSION", title, body: "Synthetic" })).status()).toBe(201);
+const join = async (context: BrowserContext, id: string) =>
+  expect((await post(context.request, `/api/communities/${id}/memberships`, { action: "join" })).status()).toBe(200);
+
+for (const locale of ["en", "ar"] as const) {
+  test(`${locale}: another member's post shows as new in the navigation and on Communities, and opening the community clears it`, async ({ context, page, browser }) => {
+    const name = `Counts عدد ${locale} ${randomUUID().slice(0, 6)}`;
+    await signIn(context, "Count owner");
+    const id = await community(context, name, "PUBLIC");
+    const reader = await browser.newContext({ baseURL: origin }), readerPage = await reader.newPage();
+    try {
+      const readerId = await signIn(reader, "Count reader");
+      await join(reader, id);
+      await newPost(context, id);
+      const cardBadge = (count: number) => yoursSection(readerPage).locator(`[data-community-card="${id}"]`).getByText(newCountBadge(count, locale), { exact: true });
+      const counted = (count: number) => myCommunities(readerPage, locale).getByRole("link", { name: `${name}${spokenCount(locale, count)}`, exact: true });
+      const uncounted = myCommunities(readerPage, locale).getByRole("link", { name, exact: true });
+      await readerPage.goto(`/${locale}/communities`);
+      await expect(cardBadge(1)).toBeVisible();
+      await expect(counted(1)).toBeVisible();
+      await expect(counted(1)).toContainText((1).toLocaleString(locale));
+      // The owner's own post never counts for the owner.
+      await page.goto(`/${locale}/communities`);
+      await expect(myCommunities(page, locale).getByRole("link", { name, exact: true })).toBeVisible();
+
+      // Open it from its card (client navigation): the navigation clears at once.
+      await yoursSection(readerPage).locator(`[data-community-card="${id}"]`).getByRole("link", { name, exact: true }).click();
+      await expect(readerPage.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
+      await expect(uncounted).toHaveAttribute("aria-current", "page");
+      // Back shows the cached Communities page: neither its card nor the navigation brings the old count back.
+      await readerPage.goBack();
+      await expect(readerPage.getByRole("heading", { level: 1, name: communityText[locale].title, exact: true })).toBeVisible();
+      await expect(uncounted).toBeVisible();
+      await expect(cardBadge(1)).toHaveCount(0);
+      await expect(counted(1)).toHaveCount(0);
+
+      // Keyboard: open it from the navigation, then a full load straight away, before the visit may be saved.
+      await expect(uncounted).toBeVisible();
+      await uncounted.focus(); await readerPage.keyboard.press("Enter");
+      await expect(readerPage.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
+      await readerPage.goto(`/${locale}/communities`);
+      await expect(uncounted).toBeVisible();
+      await expect(cardBadge(1)).toHaveCount(0);
+      await expect(counted(1)).toHaveCount(0);
+      await expect.poll(() => visitRows(readerId, id)).toBe(1);
+
+      // Two more posts while the reader is on the community; reaching Communities by client
+      // navigation, its newer counts reach the navigation (it does not reload on page changes).
+      await uncounted.click();
+      await expect(readerPage.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
+      await newPost(context, id); await newPost(context, id);
+      await readerPage.getByRole("navigation", { name: shellText[locale].navigation, exact: true }).getByRole("link", { name: shellText[locale].communities, exact: true }).click();
+      await expect(readerPage.getByRole("heading", { level: 1, name: communityText[locale].title, exact: true })).toBeVisible();
+      await expect(cardBadge(2)).toBeVisible();
+      await expect(counted(2)).toBeVisible();
+
+      // Phones have no side navigation; the Communities page still shows the count.
+      await readerPage.setViewportSize({ width: 320, height: 720 });
+      await expect(myCommunities(readerPage, locale)).toHaveCount(0);
+      await expect(cardBadge(2)).toBeVisible();
+      await fits(readerPage);
+    } finally { await reader.close(); }
+  });
+}
+
+test("the navigation list is not requested on phones, and loads when the window is widened", async ({ context, page }) => {
+  await signIn(context, "Phone reader");
+  const name = `Phone count ${randomUUID().slice(0, 6)}`;
+  await community(context, name, "PUBLIC");
+  const requests: string[] = [];
+  page.on("request", request => { if (request.url().includes("/api/communities/mine/new-counts")) requests.push(request.url()); });
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto("/en/communities");
+  await expect(page.getByRole("heading", { level: 1, name: communityText.en.title, exact: true })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  expect(requests).toEqual([]);
+  await expect(myCommunities(page, "en")).toHaveCount(0);
+  await page.setViewportSize({ width: 1360, height: 800 });
+  await expect(myCommunities(page, "en").getByRole("link", { name, exact: true })).toBeVisible();
+  expect(requests).toHaveLength(1);
+});
+
+test("a visit is recorded only when a community is opened: never for older-posts pages or the Posts and Members tabs", async ({ context, page }) => {
+  await signIn(context, "Visit owner");
+  const name = `Visits once ${randomUUID().slice(0, 6)}`, id = await community(context, name, "PUBLIC");
+  const first = await post(context.request, `/api/communities/${id}/posts`, { requestId: randomUUID(), type: "DISCUSSION", title: "Older", body: "Synthetic" });
+  expect(first.status()).toBe(201);
+  const second = await post(context.request, `/api/communities/${id}/posts`, { requestId: randomUUID(), type: "DISCUSSION", title: "Newer", body: "Synthetic" });
+  expect(second.status()).toBe(201);
+  const newest = (await second.json() as { id: string }).id;
+  const marks: string[] = [];
+  page.on("request", request => { if (request.method() === "POST" && request.url().endsWith(`/api/communities/${id}/viewed`)) marks.push(request.url()); });
+  const text = communityText.en, tabs = page.getByRole("navigation", { name: text.sectionsLabel, exact: true });
+
+  await page.goto(`/en/communities/${id}`);
+  await expect.poll(() => marks.length).toBe(1);
+  await tabs.getByRole("link", { name: text.membersTab, exact: true }).click();
+  await expect(page.getByRole("heading", { name: text.requests })).toBeVisible();
+  await tabs.getByRole("link", { name: text.postsTab, exact: true }).click();
+  await expect(page.getByRole("heading", { level: 3, name: "Newer" })).toBeVisible();
+  await page.goto(`/en/communities/${id}?postAfter=${newest}`);
+  await expect(page.getByRole("heading", { level: 3, name: "Older" })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  expect(marks).toHaveLength(1);
+
+  // Opening it again from elsewhere records a new visit.
+  await page.goto("/en");
+  await myCommunities(page, "en").getByRole("link", { name, exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
+  await expect.poll(() => marks.length).toBe(2);
+});
+
+test("viewing as a non-member or a pending requester stores no visit; posts before joining are not new, posts during a pending request are", async ({ context, browser }) => {
+  await signIn(context, "Count owner");
+  const openName = `Open count ${randomUUID().slice(0, 6)}`, open = await community(context, openName, "PUBLIC");
+  const closedName = `Closed count ${randomUUID().slice(0, 6)}`, closed = await community(context, closedName, "PRIVATE", "Closed synthetic description");
+  await newPost(context, open);
+  const reader = await browser.newContext({ baseURL: origin }), page = await reader.newPage();
+  try {
+    const readerId = await signIn(reader, "Count visitor");
+    await page.goto(`/en/communities/${open}`);
+    await expect(page.getByText(communityText.en.joinToPost, { exact: true })).toBeVisible();
+    expect((await post(reader.request, `/api/communities/${open}/viewed`, { loadedAt: Date.now() })).status()).toBe(403);
+    expect(await visitRows(readerId, open)).toBe(0);
+    await join(reader, open);
+    await page.goto("/en/communities");
+    await expect(myCommunities(page, "en").getByRole("link", { name: openName, exact: true })).toBeVisible();
+    await expect(yoursSection(page).locator(`[data-community-card="${open}"]`).getByText(newCountBadge(1, "en"), { exact: true })).toHaveCount(0);
+
+    await join(reader, closed);
+    await page.goto(`/en/communities/${closed}`);
+    await expectDeniedSummary(page, "en", closedName, "Closed synthetic description", "pending");
+    expect((await post(reader.request, `/api/communities/${closed}/viewed`, { loadedAt: Date.now() })).status()).toBe(404);
+    expect(await visitRows(readerId, closed)).toBe(0);
+    await newPost(context, closed);
+    expect((await post(context.request, `/api/communities/${closed}/memberships`, { action: "approve", userId: readerId })).status()).toBe(200);
+    await page.goto("/en/communities");
+    await expect(myCommunities(page, "en").getByRole("link", { name: `${closedName}${spokenCount("en", 1)}`, exact: true })).toBeVisible();
+  } finally { await reader.close(); }
+});
+
+test("the navigation lists ten communities alphabetically in each language, with See all beyond ten, and a new community appears at once", async ({ context, page }) => {
+  await signIn(context, "Many communities");
+  const tag = randomUUID().slice(0, 4);
+  const names = ["Zoology", "هندسة", "algebra", "Course 10", "برمجة", "Course 2", "Physics", "أحياء", "Chemistry", "Biology"].map(name => `${name} ${tag}`);
+  for (const name of names) await community(context, name, "PUBLIC");
+  await page.goto("/en");
+  const list = myCommunities(page, "en");
+  await expect(list.getByRole("link")).toHaveText([
+    `algebra ${tag}`, `Biology ${tag}`, `Chemistry ${tag}`, `Course 2 ${tag}`, `Course 10 ${tag}`, `Physics ${tag}`, `Zoology ${tag}`, `أحياء ${tag}`, `برمجة ${tag}`, `هندسة ${tag}`,
+  ]);
+  await expect(list.getByRole("link", { name: newCountText.en.seeAll })).toHaveCount(0);
+
+  // Created from the create page: listed without a reload, and See all appears at eleven.
+  await page.goto("/en/communities/new");
+  const added = `Drawing ${tag}`;
+  await page.getByLabel(communityText.en.name, { exact: true }).fill(added);
+  await page.getByRole("button", { name: communityText.en.create, exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: added, exact: true })).toBeVisible();
+  await expect(list.getByRole("link", { name: added, exact: true })).toBeVisible();
+  const seeAll = list.getByRole("link", { name: newCountText.en.seeAll, exact: true });
+  await expect(seeAll).toBeVisible();
+  await seeAll.click();
+  await expect(page).toHaveURL(`${origin}/en/communities#yours-heading`);
+  await expect(yoursSection(page).locator("[data-community-card]")).toHaveCount(11);
+
+  await page.goto("/ar");
+  await expect(myCommunities(page, "ar").getByRole("link")).toHaveText([
+    `أحياء ${tag}`, `برمجة ${tag}`, `هندسة ${tag}`, `algebra ${tag}`, `Biology ${tag}`, `Chemistry ${tag}`, `Course 2 ${tag}`, `Course 10 ${tag}`, `Drawing ${tag}`, `Physics ${tag}`, newCountText.ar.seeAll,
+  ]);
+});
+
+test("going Back into a community after someone posted keeps that post new", async ({ context, browser }) => {
+  await signIn(context, "Back owner");
+  const name = `Back into ${randomUUID().slice(0, 6)}`, id = await community(context, name, "PUBLIC");
+  const reader = await browser.newContext({ baseURL: origin }), page = await reader.newPage();
+  try {
+    const readerId = await signIn(reader, "Back reader");
+    await join(reader, id);
+    await page.goto(`/en/communities/${id}`);
+    await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
+    await expect.poll(() => visitRows(readerId, id)).toBe(1);
+    await page.getByRole("navigation", { name: shellText.en.navigation, exact: true }).getByRole("link", { name: shellText.en.communities, exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1, name: communityText.en.title, exact: true })).toBeVisible();
+    const title = `Posted while away ${randomUUID().slice(0, 6)}`;
+    await newPost(context, id, title);
+    await page.goBack();
+    await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
+    // The restored page is the one read before the post (the case this test is about).
+    await expect(page.getByRole("heading", { level: 3, name: title })).toHaveCount(0);
+    await page.waitForLoadState("networkidle");
+    await page.goto("/en/communities");
+    await expect(yoursSection(page).locator(`[data-community-card="${id}"]`).getByText(newCountBadge(1, "en"), { exact: true })).toBeVisible();
+    await expect(myCommunities(page, "en").getByRole("link", { name: `${name}${spokenCount("en", 1)}`, exact: true })).toBeVisible();
+  } finally { await reader.close(); }
+});
+
+test("signing out clears this tab's record of opened communities, and another account in the tab never reads it", async ({ context, page }) => {
+  const stored = () => page.evaluate(() => window.sessionStorage.getItem("usp:opened-communities"));
+  await signIn(context, "Record owner");
+  const id = await community(context, `Record ${randomUUID().slice(0, 6)}`, "PUBLIC");
+  await page.goto(`/en/communities/${id}`);
+  await expect.poll(async () => (await stored()) ?? "").toContain(id);
+  const first = JSON.parse((await stored())!) as { owner: string };
+
+  // Another account signs in, in the same tab: the first account's record is discarded.
+  await signIn(context, "Second account");
+  await page.goto("/en/communities");
+  await expect.poll(async () => JSON.parse((await stored()) ?? "{}").owner ?? "").not.toBe(first.owner);
+  expect(await stored()).not.toContain(id);
+  expect(JSON.parse((await stored())!).entries).toEqual([]);
+
+  // Signing out clears it.
+  const second = await community(context, `Record two ${randomUUID().slice(0, 6)}`, "PUBLIC");
+  await page.goto(`/en/communities/${second}`);
+  await expect.poll(async () => (await stored()) ?? "").toContain(second);
+  await page.getByRole("button", { name: shellText.en.account, exact: true }).click();
+  await page.getByRole("menuitem", { name: shellText.en.signOut, exact: true }).click();
+  await expect(page).toHaveURL(`${origin}/en/signin`);
+  expect(await stored()).toBeNull();
+});
+
+test("the visit request refuses malformed or cross-site input and stores nothing", async ({ context }) => {
+  const userId = await signIn(context, "Visit input");
+  const id = await community(context, `Visit input ${randomUUID().slice(0, 6)}`, "PUBLIC");
+  for (const data of [{}, { loadedAt: "1" }, { loadedAt: 1.5 }, { loadedAt: -1 }, { loadedAt: Date.now(), extra: true }]) {
+    expect((await post(context.request, `/api/communities/${id}/viewed`, data)).status()).toBe(400);
+  }
+  expect((await context.request.post(`/api/communities/${id}/viewed`, { data: { loadedAt: Date.now() } })).status()).toBe(403);
+  expect((await post(context.request, `/api/communities/${id}/viewed?x=1`, { loadedAt: Date.now() })).status()).toBe(400);
+  expect(await visitRows(userId, id)).toBe(0);
+  expect((await post(context.request, `/api/communities/${id}/viewed`, { loadedAt: Date.now() })).status()).toBe(200);
+  expect(await visitRows(userId, id)).toBe(1);
 });

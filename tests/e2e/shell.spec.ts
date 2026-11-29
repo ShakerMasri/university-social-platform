@@ -396,3 +396,69 @@ test("visual tour of the communities pages for review", async ({ context, browse
     }
   } finally { await member.close(); await outsider.close(); await stranger.close(); }
 });
+
+// Stage 2 part (a) review screenshots: "My communities" in the navigation and
+// the "N new" counts on Communities, in light/dark × EN/AR × 320px/desktop:
+// no communities; three communities with counts (1, 4 and 99+); more than ten
+// with "See all"; the Communities page cards. On phones the side navigation is
+// hidden: the 320px shots show Home's bottom bar and the Communities page,
+// where the counts appear instead. Written to .cache (gitignored). Viewing
+// Home and Communities never marks a community viewed, so counts stay.
+test("visual tour of new post counts and My communities for review", async ({ context, browser }) => {
+  test.skip(process.env.USP_VISUAL_TOUR !== "1", "Manual review only: set USP_VISUAL_TOUR=1");
+  test.setTimeout(600_000);
+  const folder = resolve(".cache/screenshots/communities-part-a");
+  mkdirSync(folder, { recursive: true });
+  const empty = await browser.newContext({ baseURL: origin }), few = await browser.newContext({ baseURL: origin }), many = await browser.newContext({ baseURL: origin });
+  try {
+    await signIn(context, "سارة Sara"); await signIn(empty, "Nadia نادية"); await signIn(few, "Omar عمر"); await signIn(many, "Lina لينا");
+    const tag = randomUUID().slice(0, 4);
+    const create = async (name: string) => {
+      const response = await write(context, "/api/communities", { name: `${name} ${tag}`, description: "Synthetic community for the counts review.", visibility: "PUBLIC" });
+      expect(response.status()).toBe(201); return (await response.json() as { id: string }).id;
+    };
+    const joinAs = async (member: BrowserContext, id: string) => expect((await write(member, `/api/communities/${id}/memberships`, { action: "join" })).status()).toBe(200);
+    const posts = async (id: string, count: number) => {
+      for (let index = 0; index < count; index++) {
+        expect((await write(context, `/api/communities/${id}/posts`, { requestId: randomUUID(), type: "DISCUSSION", title: `Update ${index + 1} · تحديث`, body: "Synthetic post." })).status()).toBe(201);
+      }
+    };
+    // Three communities: 1 new, 4 new, and more than 99 (bulk rows: the post API has a budget).
+    const algebra = await create("Algebra 101 · جبر"), physics = await create("Physics lab · مختبر الفيزياء"), news = await create("Department news · أخبار القسم");
+    for (const id of [algebra, physics, news]) await joinAs(few, id);
+    await new Promise(resolveWait => setTimeout(resolveWait, 20));
+    await posts(algebra, 1); await posts(physics, 4);
+    await fixture(client => client.query(`INSERT INTO "Post" (id, "communityId", "authorId", type, title, body)
+      SELECT gen_random_uuid(), c.id, c."ownerId", 'ANNOUNCEMENT', 'Notice ' || i, 'Synthetic notice'
+      FROM "Community" c CROSS JOIN generate_series(1, 120) i WHERE c.id = $1`, [news]));
+    // Twelve communities for "See all", two of them with new posts.
+    const names = ["Biology", "برمجة", "Chemistry", "Course 2", "Course 10", "Drawing", "Economics", "أحياء", "هندسة", "Geology", "History", "كيمياء"];
+    const twelve: string[] = [];
+    for (const name of names) { const id = await create(name); twelve.push(id); await joinAs(many, id); }
+    await new Promise(resolveWait => setTimeout(resolveWait, 20));
+    await posts(twelve[0], 2); await posts(twelve[7], 1);
+
+    const pages = { empty: await empty.newPage(), few: await few.newPage(), many: await many.newPage() };
+    const shoot = async (page: Page, name: string, url: string, heading: string) => {
+      await page.goto(url);
+      await expect(page.getByRole("heading", { level: 1, name: heading }).first()).toBeAttached();
+      await page.waitForLoadState("networkidle");
+      await page.screenshot({ path: join(folder, `${name}.png`), fullPage: true });
+    };
+    for (const theme of ["light", "dark"] as const) {
+      for (const item of [empty, few, many]) await item.addCookies([{ name: "theme", value: theme, url: origin, sameSite: "Lax" }]);
+      for (const locale of locales) {
+        const title = communityText[locale].title, home = homeText[locale].heading;
+        for (const [label, width] of [["desktop", 1360], ["320px", 320]] as const) {
+          for (const page of Object.values(pages)) await page.setViewportSize({ width, height: 900 });
+          const suffix = `${theme}-${locale}-${label}`;
+          await shoot(pages.empty, `01-no-communities-home-${suffix}`, `/${locale}`, home);
+          await shoot(pages.few, `02-three-with-counts-home-${suffix}`, `/${locale}`, home);
+          await shoot(pages.many, `03-more-than-ten-see-all-home-${suffix}`, `/${locale}`, home);
+          await shoot(pages.few, `04-communities-cards-with-counts-${suffix}`, `/${locale}/communities`, title);
+          await shoot(pages.empty, `05-communities-no-communities-${suffix}`, `/${locale}/communities`, title);
+        }
+      }
+    }
+  } finally { await empty.close(); await few.close(); await many.close(); }
+});

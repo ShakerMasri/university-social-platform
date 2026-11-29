@@ -11,8 +11,10 @@ import { Avatar } from "@/ui/components/avatar";
 import { Menu } from "@/ui/components/menu";
 import { useToast } from "@/ui/components/toast";
 import { postIdentity } from "../identity-client";
-import { announceSessionChange } from "../session-change";
+import { announceSessionChange, onSessionChange } from "../session-change";
 import { onDisplayName } from "./shell-events";
+import { clearOpenedCommunities, setOpenedCommunitiesOwner } from "./community-visits-client";
+import { NavCommunities } from "./nav-communities";
 import styles from "./shell.module.css";
 
 // The More sheet loads on first press (or hover/focus of More).
@@ -79,17 +81,23 @@ function NavLink({ href, label, icon, current, className }: { href: string; labe
   );
 }
 
-/** Desktop navigation on the start side. Room is left for more items later. */
-export function PrimaryNav({ locale }: { locale: Locale }) {
+/**
+ * Desktop navigation on the start side, then "My communities" (plan C4).
+ * Room is left for more items later.
+ */
+export function PrimaryNav({ locale, refreshKey }: { locale: Locale; refreshKey: string }) {
   const text = shellText[locale], pathname = usePathname();
   return (
-    <nav aria-label={text.navigation} className={styles.primaryNav}>
-      <ul className={styles.navList}>
-        <li><NavLink href={`/${locale}`} label={text.home} icon={<HomeIcon />} current={ariaCurrent(pathname, locale, "home")} className={styles.navItem} /></li>
-        <li><NavLink href={`/${locale}/communities`} label={text.communities} icon={<CommunitiesIcon />} current={ariaCurrent(pathname, locale, "communities")} className={styles.navItem} /></li>
-        <li><NavLink href={`/${locale}/messages`} label={text.messages} icon={<MessageIcon />} current={ariaCurrent(pathname, locale, "messages")} className={styles.navItem} /></li>
-      </ul>
-    </nav>
+    <div className={styles.primaryNav}>
+      <nav aria-label={text.navigation}>
+        <ul className={styles.navList}>
+          <li><NavLink href={`/${locale}`} label={text.home} icon={<HomeIcon />} current={ariaCurrent(pathname, locale, "home")} className={styles.navItem} /></li>
+          <li><NavLink href={`/${locale}/communities`} label={text.communities} icon={<CommunitiesIcon />} current={ariaCurrent(pathname, locale, "communities")} className={styles.navItem} /></li>
+          <li><NavLink href={`/${locale}/messages`} label={text.messages} icon={<MessageIcon />} current={ariaCurrent(pathname, locale, "messages")} className={styles.navItem} /></li>
+        </ul>
+      </nav>
+      <NavCommunities locale={locale} refreshKey={refreshKey} />
+    </div>
   );
 }
 
@@ -132,9 +140,14 @@ export function AccountMenu({ locale, displayName, avatarSeed }: { locale: Local
   const [source, setSource] = useState(displayName);
   if (source !== displayName) { setSource(displayName); setName(displayName); }
   useEffect(() => onDisplayName(setName), []);
+  // This tab's record of opened communities belongs to this account only:
+  // another account's record is discarded, and signing out anywhere clears it.
+  useEffect(() => { setOpenedCommunitiesOwner(avatarSeed); }, [avatarSeed]);
+  useEffect(() => onSessionChange(clearOpenedCommunities), []);
   async function signOut() {
     const result = await postIdentity("logout", {});
     if (result.ok) {
+      clearOpenedCommunities();
       announceSessionChange();
       window.location.assign(`/${locale}/signin`);
     } else toast.notify(text.signOutFailed, "error");

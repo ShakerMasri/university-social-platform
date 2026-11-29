@@ -7,7 +7,8 @@ import { searchText } from "@/i18n/search";
 import { uiText } from "@/i18n/ui";
 import { requireLocalIdentity, identityDatabase } from "@/server/identity/local";
 import { sessionCookie } from "@/server/identity/policy";
-import { discoverCommunities, listMemberCommunities, CommunityError } from "@/server/communities/service";
+import { discoverCommunities, CommunityError } from "@/server/communities/service";
+import { listMemberCommunitiesWithNewCounts } from "@/server/communities/visits";
 import { communityId } from "@/server/communities/policy";
 import { reportOperationalFailure } from "@/server/diagnostics";
 import { Button, ButtonLink } from "@/ui/components/button";
@@ -16,6 +17,8 @@ import { EmptyState, ErrorState } from "@/ui/components/state";
 import { PlusIcon, SearchIcon } from "@/ui/icons";
 import { sortCommunities, type MemberCommunity } from "../home/member-communities";
 import { CommunityCard, type CommunitySummary } from "./community-card";
+import { NewCountBadge } from "./new-count-badge";
+import { AnnounceCommunityCounts } from "./announce-counts";
 import styles from "./communities.module.css";
 
 export const dynamic = "force-dynamic";
@@ -35,7 +38,8 @@ async function load<T>(run: () => Promise<T>): Promise<Loaded<T>> {
 
 /**
  * Communities: a search field (opens the search Communities tab), "Create
- * community" (its own page), the viewer's MEMBER communities, then Discover:
+ * community" (its own page), the viewer's MEMBER communities with their
+ * "N new" counts (plan C4; the navigation's "See all" lands here), then Discover:
  * every community, newest first, 20 per page, exactly the projection the
  * discovery API returns.
  */
@@ -53,7 +57,7 @@ export default async function Communities({ params, searchParams }: { params: Pr
   } catch { reportOperationalFailure("communities.page.failed"); }
   const [discovery, yours] = context ? await Promise.all([
     load(() => discoverCommunities(context.db, context.token, after)),
-    after === undefined ? load(() => listMemberCommunities(context.db, context.token)) : Promise.resolve(undefined),
+    after === undefined ? load(() => listMemberCommunitiesWithNewCounts(context.db, context.token)) : Promise.resolve(undefined),
   ]) : [{ status: "failed" } as const, undefined];
   if (discovery.status === "signedOut" || yours?.status === "signedOut") redirect(`/${locale}/signin`);
   if (discovery.status === "notFound") notFound();
@@ -105,13 +109,18 @@ export default async function Communities({ params, searchParams }: { params: Pr
   );
 }
 
-function YourCommunities({ locale, loaded }: { locale: Locale; loaded: Loaded<{ items: MemberCommunity[] }> }) {
+type CountedCommunity = MemberCommunity & { newCount: number };
+
+function YourCommunities({ locale, loaded }: { locale: Locale; loaded: Loaded<{ items: CountedCommunity[]; countedAt: number }> }) {
   const text = communityText[locale];
-  const summary = (item: MemberCommunity): CommunitySummary => ({ ...item, description: "", membership: "MEMBER" });
+  const summary = ({ id, name, visibility, isOwner }: CountedCommunity): CommunitySummary => ({ id, name, visibility, isOwner, description: "", membership: "MEMBER" });
   const items = loaded.status === "ok" ? sortCommunities(loaded.value.items, locale) : [];
-  const card = (item: MemberCommunity) => <li key={item.id}><CommunityCard locale={locale} item={summary(item)} showActions={false} idPrefix="yours" /></li>;
+  const countedAt = loaded.status === "ok" ? loaded.value.countedAt : 0;
+  const card = (item: CountedCommunity) => <li key={item.id}><CommunityCard locale={locale} item={summary(item)} showActions={false} idPrefix="yours"
+    newCount={item.newCount > 0 ? <NewCountBadge locale={locale} communityId={item.id} count={item.newCount} countedAt={countedAt} /> : undefined} /></li>;
   return (
     <section className={styles.section} aria-labelledby="yours-heading">
+      {loaded.status === "ok" && <AnnounceCommunityCounts counts={Object.fromEntries(items.map(item => [item.id, item.newCount]))} countedAt={countedAt} />}
       <h2 id="yours-heading" className={styles.sectionHeading}>{text.yours}</h2>
       {loaded.status !== "ok"
         ? <ErrorState headingLevel={3} title={text.yoursFailed} />

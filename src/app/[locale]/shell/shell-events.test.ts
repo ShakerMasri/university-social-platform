@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { announceDisplayName, announceNotificationRead, announceNotificationsCleared, announceUnreadCount, onDisplayName, onNotificationRead, onNotificationsCleared, onUnreadCount } from "./shell-events";
+import { announceCommunitiesChanged, announceCommunityCounts, announceDisplayName, announceNotificationRead, announceNotificationsCleared, announceUnreadCount, onCommunitiesChanged, onCommunityCounts, onDisplayName, onNotificationRead, onNotificationsCleared, onUnreadCount } from "./shell-events";
 
 beforeEach(() => { vi.stubGlobal("window", new EventTarget()); });
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -28,5 +28,20 @@ describe("page-to-header signals", () => {
     window.dispatchEvent(new CustomEvent("usp:display-name", { detail: { name: "not a string" } }));
     expect(listener).toHaveBeenCalledExactlyOnceWith("Synthetic أحمد");
     stop(); announceDisplayName("Later"); expect(listener).toHaveBeenCalledTimes(1);
+  });
+  it("passes on valid community counts with their read time and drops malformed ones", () => {
+    const listener = vi.fn(), stop = onCommunityCounts(listener);
+    announceCommunityCounts({ a: 3, b: 0 }, 1000);
+    window.dispatchEvent(new CustomEvent("usp:community-counts", { detail: { counts: { a: -1, b: 1.5, c: "2", d: 4 }, countedAt: 2000 } }));
+    for (const detail of [{ counts: { a: 1 } }, { counts: { a: 1 }, countedAt: 1.5 }, { counts: [1], countedAt: 3 }, null, [1]]) {
+      window.dispatchEvent(new CustomEvent("usp:community-counts", { detail }));
+    }
+    expect(listener.mock.calls.map(([counts, countedAt]) => [[...counts], countedAt])).toEqual([[[["a", 3], ["b", 0]], 1000], [[["d", 4]], 2000]]);
+    stop(); announceCommunityCounts({ a: 1 }, 4000); expect(listener).toHaveBeenCalledTimes(2);
+  });
+  it("tells the navigation that the user's community list changed", () => {
+    const listener = vi.fn(), stop = onCommunitiesChanged(listener);
+    announceCommunitiesChanged(); expect(listener).toHaveBeenCalledTimes(1);
+    stop(); announceCommunitiesChanged(); expect(listener).toHaveBeenCalledTimes(1);
   });
 });

@@ -101,13 +101,16 @@ export function discoverCommunities(db: PrismaClient, token: unknown, cursor?: u
  * is deterministic (the client sorts names for its locale).
  */
 export function listMemberCommunities(db: PrismaClient, token: unknown) {
-  return authorized(db, token, async (tx, userId) => {
-    const rows = await tx.communityMembership.findMany({ where: { userId, status: "MEMBER" },
-      orderBy: { communityId: "asc" }, take: membershipLimit + 1,
-      select: { community: { select: { id: true, name: true, visibility: true, ownerId: true } } } });
-    if (rows.length > membershipLimit) throw new CommunityError(429);
-    return { items: rows.map(({ community: { ownerId, ...community } }) => ({ ...community, isOwner: ownerId === userId })) };
-  });
+  return authorized(db, token, async (tx, userId) => ({ items: await memberCommunityRows(tx, userId) }));
+}
+
+/** The query behind listMemberCommunities, for reads that add to it in the same transaction. */
+export async function memberCommunityRows(tx: Transaction, userId: string) {
+  const rows = await tx.communityMembership.findMany({ where: { userId, status: "MEMBER" },
+    orderBy: { communityId: "asc" }, take: membershipLimit + 1,
+    select: { community: { select: { id: true, name: true, visibility: true, ownerId: true } } } });
+  if (rows.length > membershipLimit) throw new CommunityError(429);
+  return rows.map(({ community: { ownerId, ...community } }) => ({ ...community, isOwner: ownerId === userId }));
 }
 
 /**
@@ -154,6 +157,16 @@ export function listMemberships(db: PrismaClient, token: unknown, value: unknown
   });
 }
 
+/**
+ * Leaving, removal and rejection delete the membership row, and with it the
+ * user's visit row for the community, in the same transaction (owner A1,
+ * 2026-11-29): visit rows exist only for current members.
+ */
+async function endMembership(tx: Transaction, where: { communityId: string; userId: string }) {
+  await tx.communityMembership.deleteMany({ where });
+  await tx.communityVisit.deleteMany({ where });
+}
+
 export function changeMembership(db: PrismaClient, token: unknown, value: unknown, input: Record<string, unknown>) {
   const id = communityId(value), command = membershipInput(input);
   return mutating(db, token, async (tx, userId) => {
@@ -167,7 +180,7 @@ export function changeMembership(db: PrismaClient, token: unknown, value: unknow
         const current = await tx.communityMembership.findUnique({ where: { communityId_userId: where } });
         if (!current) throw new CommunityError(404); // Approval cannot invent a request.
         if (current.status === "PENDING") await tx.communityMembership.update({ where: { communityId_userId: where }, data: { status: "MEMBER" } });
-      } else await tx.communityMembership.deleteMany({ where }); // Includes rejecting a pending request.
+      } else await endMembership(tx, where); // Removal, including rejecting a pending request.
       return;
     }
     if (community.ownerId === userId) {
@@ -175,7 +188,7 @@ export function changeMembership(db: PrismaClient, token: unknown, value: unknow
       return;
     }
     const where = { communityId: id, userId };
-    if (command.action === "leave") { await tx.communityMembership.deleteMany({ where }); return; }
+    if (command.action === "leave") { await endMembership(tx, where); return; }
     // Serialize all transitions per community. Repeated requests preserve MEMBER
     // status, and never downgrade an approved private member to PENDING.
     if (await tx.communityMembership.findUnique({ where: { communityId_userId: where } })) return;
