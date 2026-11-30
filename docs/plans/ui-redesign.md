@@ -520,6 +520,7 @@ Each stage is one checkpoint: review, then commit on `feat/ui-redesign`. Main is
   - **Kept in every part:** private community content is never shown to non-members; actions on a post the user lost access to are refused and the page clears; old post, notification (`?notification=`) and archive (`?comment=`) URLs and `?after=` keep working; a private post's shared link shows the plain "no access" page. New browser tests use `pressWhenReady`/`focusWhenReady` for hydration-gated controls.
   - **Deletion:** no post or comment deletion exists or is planned in Stage 3. If it comes up, the "N new" count must exclude deleted posts in the same change.
 - **Checked before planning (2026-11-29):** no feed, list or comment order uses votes today (all are newest or oldest first), so "keep downvotes in ranking" means the data stays, not a code path. Today `voteSummaries` sends `upvotes`, `downvotes` and `score` in every post and comment projection (feed, For you, community posts, post page, comments, replies) and in both vote routes' responses; the client parser requires all three.
+- **Part (a): done 2026-11-30 (`ee033ae`, pushed; review 0 P1/1 P2/6 P3, all fixed; re-review 0 P1/0 P2/4 P3).**
 - **Part (a) plan — post page, comments, replies, votes (approved 2026-11-29):**
   - **Vote payload (server change, approved by the vote display decision):** the public vote summary becomes `{ upvotes, value, canVote }`. `voteSummaries` counts only +1 rows; `downvotes` and `score` are removed from every projection, both vote routes and the client parser (which rejects a payload that still carries them). Voting rules are unchanged: one vote per user and target, switching, clearing, no self-votes, desired-state retries, first-upvote notifications, budgets, CSRF and parent rechecks.
   - **Vote control:** upvote button with its count, downvote button with no count, both with `aria-pressed` and stable EN/AR accessible names; the count is the upvote button's description ("3 upvotes"). Same control on post cards, the post page, comments and replies. Failure, 429 and retry behavior unchanged.
@@ -661,6 +662,20 @@ What changed after the owner asked for lazy-loading:
 
 On sign-in and verify, +9.0 KiB is the theme and language switches, plus the new identity forms built on the shared components. A further option, not taken: a plain GET form for header search (no next/form). It would save a little but reload the whole page on every search.
 
+**Stage 3 part (a), measured 2026-11-30 at `ee033ae`** (`npm run build`, then `npm run size:client-js`; gzip KiB). "Before part (a)" is the last Stage 2 measurement (part (a) review fixes, 2026-11-29).
+
+| Route | Stage 0 baseline | Before part (a) | Part (a) | Change in part (a) | Over baseline |
+| --- | --- | --- | --- | --- | --- |
+| Shared root chunks | 128.8 | — | 128.6 | — | −0.2 |
+| `/[locale]/communities/[id]/posts/[postId]` (post page) | 143.5 | not measured | 164.4 | — | +20.9 |
+| `/[locale]/communities/[id]` (largest) | 144.4 | 165.6 | 167.6 | +2.0 | +23.2 |
+| `/[locale]/communities` | 138.6 | 158.1 | 159.4 | +1.3 | +20.8 |
+| `/[locale]/communities/new` | — | — | 160.5 | — | — |
+| `/[locale]` (Home) | 135.6 | 162.4 | 164.2 | +1.8 | +28.6 |
+| `/[locale]/signin`, `/verify` | 140.1 | 149.2 | 149.4 | +0.2 | +9.3 |
+
+Reason for the part (a) growth (+1.3 to +2.0 KiB on signed-in routes): the rebuilt vote control (the shared vote pill and `Button` now in the client bundle), the Replies link, the display time formatter and the post page's focus listener, which Next.js puts in the chunk shared by the signed-in pages. The post page's +20.9 over its Stage 0 figure is the Stage 1 shell (+12.7, recorded above), Stage 2's shared post card and list code, and this part's vote control and comment rendering. No UI library was added. A run on the same code before the review fixes measured 0.1–0.3 KiB less (the formatter and the focus listener).
+
 ## Risks
 
 - **Size:** nine checkpoints on one long-lived branch. Mitigation: merge main into it regularly and keep each stage reviewable.
@@ -675,6 +690,21 @@ On sign-in and verify, +9.0 KiB is the theme and language switches, plus the new
 ## Progress log
 
 Newest first; filled by /handoff and /review-checkpoint.
+
+### 2026-11-30 — Session 11 — Handoff: Stage 3 part (a) done
+- **State:** done · branch `feat/ui-redesign` at `ee033ae` (pushed, level with origin) · uncommitted: `docs/plans/ui-redesign.md` (the part (a) client JS table under "Client JS baseline (AC 10)" and this entry)
+- **Done:** Stage 3 part (a) committed as `ee033ae`: upvote-only vote payload `{ upvotes, value, canVote }` (`src/server/votes/`), Replies count via `postCommentCounts` (`src/server/posts/service.ts`, both feeds), the rebuilt post page (`post-detail.tsx`, `page.tsx` with the plain "no access" state and a page-load error), comments and replies (`comment-card.tsx`, `comment-thread.tsx`, `comment-form.tsx`, `comments-list.tsx`, `discussion.module.css`), the vote control on the shared pill (`communities/vote-control.tsx`, `src/ui/components/vote-control.tsx`), the display time zone setting (`src/ui/display-time.ts`), browser suites rewritten against the security case inventory (entry below). Details, evidence and both reviews: the "Session 11 — Stage 3 plan" entry below. After the commit: client JS re-measured on a fresh build of `ee033ae` and recorded under AC 10.
+- **Decisions (owner, 2026-11-29/30):** split (a) post page, comments, replies, votes; (b) Share; (c) Save. "Upvote count only, on both posts and comments… The client never receives other users' downvote count" (replaces 2026-11-03). "Disputed" label: open idea after usability feedback. Replies count "all comments including replies, counted with the same access rules as the visible comment list". Times: "Not UTC… one app-wide setting for the display time zone (default Asia/Hebron)… on both server and browser"; messages switch in Stage 5. The count and the list differing by one is accepted. Stale manifest entry removed with approval (backup kept).
+- **Checks (this session, final results; full list in the entry below):**
+  - `npm run lint`, `npm run typecheck` -> passed; `npm test` -> 652 passed, 1 skipped; `git diff --check` -> clean
+  - `npm run db:test` -> 204 passed, 18 skipped; `npm run db:test:feed` -> 19 passed (before the review fixes; no server change since)
+  - `npm run test:e2e:identity` -> empty 1, main 244 + 4 skipped, archive 24, messaging 40, feed 31
+  - `npm run test:e2e:feed` -> 31 passed; controlled-clock feed component suite -> 40 passed; `USP_E2E_SPECS=tests/e2e/communities.spec.ts npm run test:e2e:focus` -> 43 passed
+  - `npm run test:e2e:shell` -> 54 passed, 3 skipped; `npm run test:e2e:zoom` -> 2 passed; `npm run test:e2e` -> 18 passed (before the review fixes)
+  - `npm run build`, `npm run size:client-js` at `ee033ae` -> post page 164.4, `/communities/[id]` 167.6, `/communities` 159.4, Home 164.2 KiB gzip
+  - not run: NVDA, non-Chromium browsers, shell/zoom/default suites after the review fixes
+- **Open issues / risks:** re-review P3-B (focus click listener may be redundant) and Back/Forward after the post page's Replies link: Stage 8. Search, notification and message times not yet on the display time zone: Stages 5–6. Date-format differences in non-Chromium browsers could still cause hydration mismatches (untested).
+- **Next step:** new session: `/pickup ui-redesign`, then detail the Stage 3 part (b) Share plan (C2: copy link and "Share via…" on post cards and the post page, canonical locale URL with no query, clipboard fallback, no server change) and show it to the owner before editing.
 
 ### 2026-11-29 — Stage 3 part (a) security case inventory (before rewriting specs)
 
