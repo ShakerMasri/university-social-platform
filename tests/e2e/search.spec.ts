@@ -111,9 +111,9 @@ test("C1/A6: private posts reach only current members, through pages, cursors an
     await page.goto(`/en/search?q=${marker}`);
     await expect(postResults(page)).toHaveCount(0);
     await page.goto(`/en/communities/${community}/posts/${ids[0]}?comment=${commentId}`);
-    await expect(page.getByRole("main").getByRole("alert")).toHaveText(postText.en.unavailable);
+    await expect(page.getByRole("heading", { level: 1, name: uiText.en.deniedTitle, exact: true })).toBeVisible();
     await page.goto(`/en/communities/${community}/posts/${ids[1]}?comment=${commentId}`);
-    await expect(page.getByRole("main").getByRole("alert")).toHaveText(postText.en.unavailable);
+    await expect(page.getByRole("heading", { level: 1, name: uiText.en.deniedTitle, exact: true })).toBeVisible();
   } finally { await reader.close(); }
 });
 

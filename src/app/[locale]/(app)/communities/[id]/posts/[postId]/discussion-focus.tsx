@@ -13,7 +13,14 @@ export function DiscussionFocus({ linkedTarget }: { linkedTarget?: string }) {
       else if (linkedTarget && !window.location.hash) document.getElementById(linkedTarget)?.focus();
     });
     window.addEventListener("hashchange", comments);
-    return () => { cancelAnimationFrame(frame); window.removeEventListener("hashchange", comments); };
+    // Activating a link to the heading while the address already ends in
+    // #comments-heading changes nothing, so no hashchange fires: focus it here.
+    const repeat = (event: MouseEvent) => {
+      const link = event.target instanceof Element ? event.target.closest('a[href="#comments-heading"]') : null;
+      if (link && window.location.hash === "#comments-heading") requestAnimationFrame(comments);
+    };
+    document.addEventListener("click", repeat);
+    return () => { cancelAnimationFrame(frame); window.removeEventListener("hashchange", comments); document.removeEventListener("click", repeat); };
   }, [linkedTarget]);
   return null;
 }

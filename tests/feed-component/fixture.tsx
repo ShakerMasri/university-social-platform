@@ -16,7 +16,8 @@ const post = {
   body: "Harmless test content.",
   createdAt: "2026-11-01T00:00:00Z",
   resourceUrl: null,
-  vote: { score: 0, upvotes: 0, downvotes: 0, value: 0, canVote: false },
+  vote: { upvotes: 0, value: 0, canVote: false },
+  commentCount: 0,
 };
 const cursor = cardId + "." + "c".repeat(64);
 const locale = location.pathname.startsWith("/ar/") ? "ar" : "en";

@@ -8,16 +8,21 @@ describe("vote boundary", () => {
       { value: null }, { value: 1, userId: "forged" }, { value: 1, score: 99 }, { value: 0, postId: "other" }]) expect(() => voteInput(value)).toThrow();
   });
   it("rejects malformed confirmation data instead of claiming success", () => {
-    expect(voteSummary({ score: -2, upvotes: 1, downvotes: 3, value: -1, canVote: true })).toEqual({ score: -2, upvotes: 1, downvotes: 3, value: -1, canVote: true });
-    // A balanced score can still include the requester's upvote.
-    expect(voteSummary({ score: 0, upvotes: 2, downvotes: 2, value: 1, canVote: true }).value).toBe(1);
-    for (const value of [null, [], {}, { score: 1, value: 2, canVote: true }, { score: 1.5, value: 0, canVote: true },
-      { score: Number.MAX_SAFE_INTEGER + 1, value: 0, canVote: true }, { score: 1, value: "1", canVote: true }, { score: 1, value: 1 }]) expect(() => voteSummary(value)).toThrow();
-    const valid = { score: 0, upvotes: 2, downvotes: 2, value: 0, canVote: true };
-    for (const fields of [{ upvotes: -1 }, { downvotes: -1 }, { upvotes: 1.5 }, { downvotes: "2" },
-      { upvotes: Number.MAX_SAFE_INTEGER + 1 }, { downvotes: null }, { score: 1 }, { score: 1.5 },
-      { score: Number.MAX_SAFE_INTEGER + 1 }, { value: 2 }, { value: "1" }, { canVote: "yes" }]) {
+    expect(voteSummary({ upvotes: 1, value: -1, canVote: true })).toEqual({ upvotes: 1, value: -1, canVote: true });
+    // A vote route's reply carries `ok: true` alongside the summary.
+    expect(voteSummary({ ok: true, upvotes: 0, value: 0, canVote: false })).toEqual({ upvotes: 0, value: 0, canVote: false });
+    for (const value of [null, [], {}, "1", { upvotes: 1, value: 2, canVote: true }, { upvotes: 1, value: 1 }, { value: 0, canVote: true }]) expect(() => voteSummary(value)).toThrow();
+    const valid = { upvotes: 2, value: 0, canVote: true };
+    for (const fields of [{ upvotes: -1 }, { upvotes: 1.5 }, { upvotes: "2" }, { upvotes: null }, { upvotes: Number.MAX_SAFE_INTEGER + 1 },
+      { value: 2 }, { value: "1" }, { value: null }, { canVote: "yes" }, { ok: false }, { ok: "true" }]) {
       expect(() => voteSummary({ ...valid, ...fields })).toThrow();
+    }
+  });
+  it("rejects other users' downvote totals and the net score (owner decision 2026-11-29)", () => {
+    const valid = { upvotes: 2, value: 0, canVote: true };
+    for (const fields of [{ downvotes: 0 }, { downvotes: 3 }, { score: 2 }, { score: -1 }, { downvotes: 1, score: 1 }, { voters: [] }]) {
+      expect(() => voteSummary({ ...valid, ...fields })).toThrow();
+      expect(() => voteSummary({ ok: true, ...valid, ...fields })).toThrow();
     }
   });
 });

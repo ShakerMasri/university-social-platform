@@ -1,15 +1,24 @@
 "use client";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Locale } from "@/i18n/locales";
 import { voteText } from "@/i18n/votes";
 import { voteSummary, type VoteSummary, type VoteValue } from "@/server/votes/policy";
-import { useHydrated } from "@/app/use-hydrated";
-import { VoteIcon } from "./action-icons";
+import { Button } from "@/ui/components/button";
+import { VoteControl as VotePill, type VoteDirection } from "@/ui/components/vote-control";
+import styles from "./vote-control.module.css";
 
+const direction: Record<VoteValue, VoteDirection | null> = { [-1]: "down", 0: null, 1: "up" };
+
+/**
+ * Saves votes for one post, comment or reply. Shows the upvote count only
+ * (owner decision 2026-11-29); the server never sends downvote totals. A
+ * refused vote (401/403/404) hides the control and refreshes the page so it
+ * can show the "no access" state; an unconfirmed vote keeps the choice for a
+ * safe retry, since the request is a desired state and repeating it is safe.
+ */
 export function VoteControl({ initial, endpoint, locale }: { initial: VoteSummary; endpoint: string; locale: Locale }) {
-  const router = useRouter(), hydrated = useHydrated(), text = voteText[locale];
-  const controlId = useId();
+  const router = useRouter(), text = voteText[locale];
   const [source, setSource] = useState(initial), [vote, setVote] = useState(initial);
   const [busy, setBusy] = useState(false), [desired, setDesired] = useState<VoteValue | null>(null), [message, setMessage] = useState("");
   const [unavailable, setUnavailable] = useState(false), pending = useRef<AbortController | null>(null);
@@ -36,12 +45,19 @@ export function VoteControl({ initial, endpoint, locale }: { initial: VoteSummar
     finally { clearTimeout(timeout); if (pending.current === controller) { pending.current = null; setBusy(false); } }
   }
 
-  return <div className="vote-control" role="group" aria-label={text.group} aria-busy={busy} title={!vote.canVote ? text.hint : undefined}>
-    {!unavailable && <>
-      <button className="action-icon" type="button" disabled={!hydrated || busy || !vote.canVote} aria-label={text.add} aria-describedby={`${controlId}-upvotes`} title={vote.value === 1 ? text.remove : text.add} aria-pressed={vote.value === 1} onClick={() => void submit(vote.value === 1 ? 0 : 1)}><VoteIcon direction="up" selected={vote.value === 1} /><span className="vote-count vote-up-count" id={`${controlId}-upvotes`}><span className="visually-hidden">{text.upvotes}: </span><bdi>{vote.upvotes.toLocaleString(locale)}</bdi></span></button>
-      <button className="action-icon" type="button" disabled={!hydrated || busy || !vote.canVote} aria-label={text.down} aria-describedby={`${controlId}-downvotes`} title={vote.value === -1 ? text.removeDown : text.down} aria-pressed={vote.value === -1} onClick={() => void submit(vote.value === -1 ? 0 : -1)}><VoteIcon direction="down" selected={vote.value === -1} /><span className="vote-count vote-down-count" id={`${controlId}-downvotes`}><span className="visually-hidden">{text.downvotes}: </span><bdi>{vote.downvotes.toLocaleString(locale)}</bdi></span></button>
-      {desired !== null && !busy && <button className="text-action" type="button" onClick={() => void submit(desired)}>{text.retry}</button>}
-    </>}
-    <p aria-live="polite">{message}</p>
+  // The pressed state shows the confirmed vote; an unconfirmed choice waits
+  // behind Retry, so a failure never shows a vote that was not saved.
+  function press(pressed: VoteDirection) {
+    const value: VoteValue = pressed === "up" ? 1 : -1;
+    void submit(vote.value === value ? 0 : value);
+  }
+
+  return <div className={styles.vote} data-vote="">
+    {!unavailable && <VotePill
+      upvotes={vote.upvotes} current={direction[vote.value]} locale={locale} labels={text}
+      onVote={press} disabled={!vote.canVote} pending={busy} hint={vote.canVote ? undefined : text.hint}
+    />}
+    {!unavailable && desired !== null && !busy && <Button variant="ghost" size="compact" onClick={() => void submit(desired)}>{text.retry}</Button>}
+    <p className={styles.message} aria-live="polite" data-vote-message="">{message}</p>
   </div>;
 }

@@ -410,7 +410,7 @@ for (const locale of ["en", "ar"] as const) {
         // Post and notification URLs inside it never reveal which community they belong to.
         for (const path of [`/${locale}/communities/${id}/posts/${postId}`, `/${locale}/communities/${id}/posts/${postId}?notification=${randomUUID()}`]) {
           const response = await page.goto(path);
-          await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+          await expect(page.getByRole("heading", { level: 1, name: uiText[locale].deniedTitle, exact: true })).toBeVisible();
           const html = await response!.text();
           expect([name, description, postTitle, postBody].some(value => html.includes(value))).toBe(false);
           await expect(page.locator("[data-denied-summary]")).toHaveCount(0);

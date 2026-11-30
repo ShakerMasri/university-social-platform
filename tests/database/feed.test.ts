@@ -470,7 +470,7 @@ describe("M4-F02 For You on disposable PostgreSQL", () => {
     for (const id of [memberPost.id, publicPost.id]) await migration.query('UPDATE "Post" SET "createdAt"=\'2096-01-01\' WHERE id=$1', [id]);
     await setVote(db, reader.token, joined.id, memberPost.id, undefined, { value: 1 });
     const result = await forYou(reader);
-    expect(result.items.find(row => row.id === memberPost.id)?.vote).toMatchObject({ upvotes: 1, score: 1, value: 1, canVote: true });
+    expect(result.items.find(row => row.id === memberPost.id)?.vote).toEqual({ upvotes: 1, value: 1, canVote: true });
     expect(result.items.find(row => row.id === publicPost.id)?.vote.canVote).toBe(false);
     await expect(setVote(db, reader.token, pub.id, publicPost.id, undefined, { value: 1 })).rejects.toMatchObject({ status: 403 });
     expect((await forYou(owner)).items.find(row => row.id === memberPost.id)?.vote.canVote).toBe(false);
@@ -522,6 +522,8 @@ describe("M4-F02 For You on disposable PostgreSQL", () => {
         if (page.coldStart) expect([2, 3]).toContain(bounded.length);
         else expect(bounded).toHaveLength(3);
         expect(events.filter(event => /FROM "public"\."PostVote"\s/.test(event.query))).toHaveLength(2);
+        // The Replies count is one batched query per page, never one per post.
+        expect(events.filter(event => /FROM "public"\."Comment"\s/.test(event.query))).toHaveLength(1);
         // A next page adds two anchor checks. Relation and vote reads stay batched.
         expect(events.length).toBeLessThanOrEqual(f01Statements + 1 + (after ? 2 : 0));
         const candidates = bounded.slice(0, -1);

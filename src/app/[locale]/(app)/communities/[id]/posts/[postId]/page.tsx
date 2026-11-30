@@ -3,7 +3,7 @@ import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { isLocale } from "@/i18n/locales";
 import { postText } from "@/i18n/posts";
-import { identityText } from "@/i18n/identity";
+import { uiText } from "@/i18n/ui";
 import { identityDatabase, requireLocalIdentity } from "@/server/identity/local";
 import { sessionCookie } from "@/server/identity/policy";
 import { communityId } from "@/server/communities/policy";
@@ -14,7 +14,10 @@ import { notificationTarget } from "@/server/notifications/service";
 import { commentText } from "@/i18n/comments";
 import { reportOperationalFailure } from "@/server/diagnostics";
 import { CommentsList } from "./comments-list";
-import { PostCard } from "../../post-card";
+import { ErrorState } from "@/ui/components/state";
+import { AccessDenied } from "../../../../access-denied";
+import { PostDetail } from "./post-detail";
+import styles from "./post-page.module.css";
 import { DiscussionFocus } from "./discussion-focus";
 import { archiveCommentTarget } from "@/server/archive/service";
 export const dynamic = "force-dynamic";
@@ -56,15 +59,25 @@ export default async function PostPage({ params, searchParams }: { params: Promi
     else if (enabled) reportOperationalFailure("comments.page.failed");
   }
   if (status === 401) redirect(`/${locale}/signin`);
-  return <>
-    <p><Link prefetch={false} href={`/${locale}/communities/${id}`}>{postText[locale].back}</Link></p>
-    {post ? <PostCard locale={locale} post={post} detail /> : <><h1>{postText[locale].title}</h1><p role="alert">{status === 404 || status === 403 ? postText[locale].unavailable : identityText[locale].failed}</p></>}
-    {post && comments && <section aria-labelledby="comments-heading">
+  const back = <p className={styles.back}><Link prefetch={false} href={`/${locale}/communities/${id}`}>{postText[locale].back}</Link></p>;
+  // Private, pending, removed and missing all look the same: the plain "no
+  // access" state, with nothing about the community or the post (no summary,
+  // no join button), so a shared link never reveals what it points to.
+  if (!post && (status === 403 || status === 404)) return <div className={styles.page}><AccessDenied locale={locale} /></div>;
+  if (!post || !comments) {
+    // Retry the same address: the query was validated above.
+    const retry = `/${locale}/communities/${id}/posts/${postId}${query.after ? `?after=${query.after}` : query.notification ? `?notification=${query.notification}` : query.comment ? `?comment=${query.comment}` : ""}`;
+    return <div className={styles.page}>{back}<ErrorState headingLevel={1} title={postText[locale].loadFailedTitle} description={postText[locale].loadFailedBody} action={<a href={retry}>{uiText[locale].retry}</a>} /></div>;
+  }
+  return <div className={styles.page}>
+    {back}
+    <PostDetail locale={locale} post={post} />
+    <section className={styles.comments} aria-labelledby="comments-heading">
       <DiscussionFocus linkedTarget={linkedTarget} />
-      <h2 id="comments-heading" tabIndex={-1}>{commentText[locale].title}</h2>
+      <h2 id="comments-heading" className={styles.heading} tabIndex={-1}>{commentText[locale].title}</h2>
       <CommentsList key={`${id}:${postId}:${query.after ?? query.notification ?? query.comment ?? ""}`} locale={locale} communityId={id} postId={postId} initial={comments} notificationThread={notificationThread} />
       {(query.after || query.notification || query.comment) && <p><Link prefetch={false} href={`/${locale}/communities/${id}/posts/${postId}`}>{commentText[locale].first}</Link></p>}
       <noscript>{comments.next && <p><Link prefetch={false} href={`/${locale}/communities/${id}/posts/${postId}?after=${comments.next}`}>{commentText[locale].next}</Link></p>}</noscript>
-    </section>}
-  </>;
+    </section>
+  </div>;
 }

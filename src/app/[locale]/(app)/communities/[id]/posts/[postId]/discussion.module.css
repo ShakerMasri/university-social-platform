@@ -1,0 +1,155 @@
+/* Comments, replies and their composers on the post page. */
+.list {
+  display: grid;
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+.thread {
+  display: grid;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+.comment {
+  display: grid;
+  gap: var(--space-2);
+  min-inline-size: 0;
+  padding: var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+}
+.comment:focus {
+  outline: none;
+}
+.comment:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-accent);
+  outline-offset: var(--focus-ring-offset);
+}
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+.byline {
+  display: grid;
+  min-inline-size: 0;
+}
+.author {
+  justify-self: start;
+  font-weight: var(--weight-semibold);
+  color: var(--color-text);
+}
+.meta {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+.body {
+  /* Keeps the line breaks people typed. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+/* Replies stay visibly nested under their comment, mirrored in Arabic. */
+.replies {
+  display: grid;
+  gap: var(--space-2);
+  min-inline-size: 0;
+  margin-inline-start: var(--space-4);
+  padding-inline-start: var(--space-3);
+  border-inline-start: 2px solid var(--color-border-strong);
+}
+@media (max-width: 22rem) {
+  .replies { margin-inline-start: var(--space-2); padding-inline-start: var(--space-2); }
+}
+.subheading {
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+}
+.muted {
+  color: var(--color-text-muted);
+}
+.alert {
+  color: var(--color-danger-text);
+}
+.composer {
+  display: grid;
+  min-inline-size: 0;
+}
+.composerHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-md);
+}
+.form {
+  display: grid;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+.label {
+  font-weight: var(--weight-medium);
+}
+.textarea {
+  inline-size: 100%;
+  max-inline-size: 100%;
+  min-block-size: 4.5rem;
+  padding: var(--space-2) var(--space-3);
+  font: inherit;
+  line-height: 1.5;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-control);
+  resize: vertical;
+}
+.textarea:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-accent);
+  outline-offset: var(--focus-ring-offset);
+}
+.textarea:disabled {
+  cursor: not-allowed;
+}
+.composerFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.hint {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+/* Never display: none, even while empty: the form focuses this message right
+   after setting it, possibly before its text has rendered, and a hidden
+   element cannot take focus. An empty paragraph has no height. */
+.status {
+  font-size: var(--text-md);
+}
+.status:not(:empty) {
+  margin-block-start: var(--space-2);
+}
+.status:focus {
+  outline: none;
+}
+.status:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-accent);
+  outline-offset: var(--focus-ring-offset);
+}
+.access {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  background: var(--color-surface-muted);
+  border-radius: var(--radius-card);
+}

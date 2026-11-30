@@ -33,8 +33,9 @@ export function postResponse(value: unknown): PostItem {
   const row = record(value);
   const type = postTypes.find(type => type === row.type);
   if (!type) throw new Error("Invalid post type");
+  if (!Number.isSafeInteger(row.commentCount) || (row.commentCount as number) < 0) throw new Error("Invalid comment count");
   return { ...attribution(row), communityId: communityId(row.communityId), type, title: text(row.title),
-    resourceUrl: row.resourceUrl === null ? null : text(row.resourceUrl) };
+    resourceUrl: row.resourceUrl === null ? null : text(row.resourceUrl), commentCount: row.commentCount as number };
 }
 function page<T>(value: unknown, item: (value: unknown) => T, maximum: number): ContentPage<T> {
   const row = record(value);

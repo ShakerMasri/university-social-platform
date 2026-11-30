@@ -128,22 +128,22 @@ for (const locale of ["en", "ar"] as const) {
     await expect(page.getByRole("main").getByRole("alert")).toHaveText(text.failed);
     await page.unroute(`**${endpoint}`);
     await page.getByRole("button", { name: text.show, exact: true }).click();
-    await expect(page.locator(".comment-replies article")).toHaveCount(1);
+    await expect(page.locator("[data-replies] article")).toHaveCount(1);
     const ids = Array.from({ length: 22 }, () => randomUUID());
     await fixture(client => client.query('INSERT INTO "Comment" (id,"postId","authorId","submissionKey",body,"rootId","replyToId") SELECT id,$2::uuid,$3::uuid,replace(id::text,\'-\',\'\')||replace(id::text,\'-\',\'\'),\'Paged reply\',$4::uuid,$4::uuid FROM unnest($1::uuid[]) id', [ids, target.postId, author, target.commentId]));
     await page.reload();
     await page.route(`**${endpoint}?after=*`, route => route.abort("failed"));
     await page.getByRole("button", { name: text.show, exact: true }).click();
     await page.getByRole("button", { name: text.more, exact: true }).scrollIntoViewIfNeeded();
-    await expect(page.locator(".comment-replies article")).toHaveCount(20);
+    await expect(page.locator("[data-replies] article")).toHaveCount(20);
     await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
-    await page.getByRole("button", { name: text.more, exact: true }).focus(); await page.keyboard.press("Enter");
+    await pressWhenReady(page.getByRole("button", { name: text.more, exact: true }));
     await expect(page.getByRole("main").getByRole("alert")).toHaveText(paging.failed);
-    await expect(page.locator(".comment-replies article")).toHaveCount(20);
+    await expect(page.locator("[data-replies] article")).toHaveCount(20);
     await page.unroute(`**${endpoint}?after=*`);
-    await page.getByRole("button", { name: paging.retry, exact: true }).focus(); await page.keyboard.press("Enter");
-    await expect(page.locator(".comment-replies article")).toHaveCount(23);
-    await expect(page.locator(".comment-replies article:focus")).toHaveCount(1);
+    await pressWhenReady(page.getByRole("button", { name: paging.retry, exact: true }));
+    await expect(page.locator("[data-replies] article")).toHaveCount(23);
+    await expect(page.locator("[data-replies] article:focus")).toHaveCount(1);
   });
   test(`${locale}: notification preferences save by keyboard with localized feedback`, async ({ context, page }) => {
     await signIn(context); await page.goto(`/${locale}/profile`);
@@ -180,7 +180,7 @@ for (const locale of ["en", "ar"] as const) {
     await expect(body).toHaveValue("Unsubmitted next draft");
     await page.unroute(`**${endpoint}`);
     await thread.getByRole("button", { name: text.show, exact: true }).click();
-    await expect(thread.locator(".comment-replies article")).toHaveCount(1);
+    await expect(thread.locator("[data-replies] article")).toHaveCount(1);
     await expect(body).toHaveValue("Unsubmitted next draft");
   });
   test(`${locale}: keyboard replies to replies stay flat, show addressees and survive lost responses`, async ({ context, browser }) => {
@@ -191,7 +191,7 @@ for (const locale of ["en", "ar"] as const) {
       const page = await member.newPage(); await page.setViewportSize({ width: 360, height: 800 });
       await page.goto(`/${locale}/communities/${id}/posts/${target.postId}`);
       const root = page.locator(`#comment-${target.commentId}`), thread = root.locator("..");
-      await root.getByRole("button", { name: text.reply, exact: true }).focus(); await page.keyboard.press("Enter");
+      await pressWhenReady(root.getByRole("button", { name: text.reply, exact: true }));
       const body = thread.getByRole("textbox", { name: text.body, exact: true }); await expect(body).toBeFocused();
       await body.fill("Reply <script>inert</script> رد");
       const path = `/api/communities/${id}/posts/${target.postId}/comments`;
@@ -212,8 +212,8 @@ for (const locale of ["en", "ar"] as const) {
       await thread.getByRole("button", { name: text.publish, exact: true }).click();
       await expect(thread.getByText("Reply to reply رد ثانٍ", { exact: true })).toBeVisible();
       await page.reload(); await page.getByRole("button", { name: text.show, exact: true }).click();
-      await expect(thread.locator(".comment-replies article")).toHaveCount(2);
-      await expect(thread.locator(".comment-replies .comment-replies")).toHaveCount(0);
+      await expect(thread.locator("[data-replies] article")).toHaveCount(2);
+      await expect(thread.locator("[data-replies] [data-replies]")).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
       expect(await page.locator("main script").count()).toBe(0);

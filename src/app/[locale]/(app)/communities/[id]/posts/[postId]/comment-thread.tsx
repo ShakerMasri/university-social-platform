@@ -10,6 +10,8 @@ import { CursorList } from "../../../cursor-list";
 import { commentPageResponse, type CommentItem, type ContentPage } from "../../../content-data";
 import { CommentCard } from "./comment-card";
 import { CommentForm } from "./comment-form";
+import { Button, buttonClassName } from "@/ui/components/button";
+import styles from "./discussion.module.css";
 
 export function CommentThread({ locale, comment, communityId, postId, authorization, initialReplies, recentlyPublished = false }: { locale: Locale; comment: CommentItem; communityId: string; postId: string; authorization: { canComment: boolean }; initialReplies?: ContentPage<CommentItem>; recentlyPublished?: boolean }) {
   const text = replyText[locale], hydrated = useHydrated(), router = useRouter(), composer = useRef<HTMLDivElement>(null);
@@ -59,32 +61,32 @@ export function CommentThread({ locale, comment, communityId, postId, authorizat
     }
   }
   const card = (item: CommentItem) => <CommentCard key={item.id} locale={locale} comment={item} communityId={communityId} postId={postId} onReply={canReply && hydrated ? reply : undefined} />;
-  return <div role={recentlyPublished ? "region" : undefined} aria-label={recentlyPublished ? commentText[locale].justPublished : undefined}>
-    {recentlyPublished && <h3>{commentText[locale].justPublished}</h3>}
+  return <div className={styles.thread} role={recentlyPublished ? "region" : undefined} aria-label={recentlyPublished ? commentText[locale].justPublished : undefined}>
+    {recentlyPublished && <h3 className={styles.subheading}>{commentText[locale].justPublished}</h3>}
     {card(comment)}
-    {(comment.replyCount > 0 || Boolean(target) || Boolean(page) || published.length > 0 || state === "failed") && <div className="comment-replies">
-      {initialReplies && <button className="text-action" type="button" disabled={!hydrated || state === "loading"} onClick={() => void load()}>{text.first}</button>}
+    {(comment.replyCount > 0 || Boolean(target) || Boolean(page) || published.length > 0 || state === "failed") && <div className={styles.replies} data-replies="">
+      {initialReplies && <Button variant="ghost" size="compact" disabled={!hydrated || state === "loading"} onClick={() => void load()}>{text.first}</Button>}
       {canReply && draftTargets.map(({ comment: item, generation }) => <div key={item.id} hidden={target?.id !== item.id} ref={target?.id === item.id ? composer : undefined}>
-        <div className="reply-composer-header"><p>{text.replyingTo}: <bdi>{item.authorName ?? postText[locale].deleted}</bdi></p>
-        <button className="text-action" type="button" onClick={() => {
+        <div className={styles.composerHeader}><p>{text.replyingTo}: <bdi>{item.authorName ?? postText[locale].deleted}</bdi></p>
+        <Button variant="ghost" size="compact" onClick={() => {
           // Explicit cancellation discards this target's composer; switching does not.
           setDraftTargets(previous => previous.filter(row => row.comment.id !== item.id));
           setTarget(null); document.getElementById(`comment-${comment.id}`)?.focus();
-        }}>{text.cancel}</button></div>
+        }}>{text.cancel}</Button></div>
         <CommentForm locale={locale} communityId={communityId} postId={postId} replyToId={item.id} onPublished={item => {
           if (publicationGeneration.current !== generation) return;
           setPublished(previous => [...previous.filter(row => row.id !== item.id), item]);
         }} />
       </div>)}
-      {!page && (comment.replyCount > 0 || published.length > 0 || state === "failed") && <button className="text-action" type="button" disabled={!hydrated || state === "loading"} onClick={() => void load()}>{state === "loading" ? text.loading : text.show}</button>}
-      {state === "failed" && <p role="alert">{text.failed}</p>}
-      {page ? <CursorList initial={page} endpoint={endpoint} parsePage={commentPageResponse} locale={locale} moreLabel={text.more} itemPrefix="comment" automatic={false} buttonClassName="text-action" onAccessDenied={invalidateAccess}>
+      {!page && (comment.replyCount > 0 || published.length > 0 || state === "failed") && <Button variant="ghost" size="compact" disabled={!hydrated || state === "loading"} onClick={() => void load()}>{state === "loading" ? text.loading : text.show}</Button>}
+      {state === "failed" && <p className={styles.alert} role="alert">{text.failed}</p>}
+      {page ? <CursorList initial={page} endpoint={endpoint} parsePage={commentPageResponse} locale={locale} moreLabel={text.more} itemPrefix="comment" automatic={false} buttonClassName={buttonClassName("ghost", "compact")} onAccessDenied={invalidateAccess}>
         {items => {
           const recent = published.filter(row => !items.some(item => item.id === row.id));
-          return <>{recent.length > 0 && <section aria-label={commentText[locale].justPublished}><h4>{commentText[locale].justPublished}</h4>{recent.map(card)}</section>}
-            {items.length === 0 && recent.length === 0 && <p>{text.empty}</p>}{items.map(card)}</>;
+          return <>{recent.length > 0 && <section className={styles.thread} aria-label={commentText[locale].justPublished}><h4 className={styles.subheading}>{commentText[locale].justPublished}</h4>{recent.map(card)}</section>}
+            {items.length === 0 && recent.length === 0 && <p className={styles.muted}>{text.empty}</p>}{items.map(card)}</>;
         }}
-      </CursorList> : published.length > 0 && <section aria-label={commentText[locale].justPublished}><h4>{commentText[locale].justPublished}</h4>{published.map(card)}</section>}
+      </CursorList> : published.length > 0 && <section className={styles.thread} aria-label={commentText[locale].justPublished}><h4 className={styles.subheading}>{commentText[locale].justPublished}</h4>{published.map(card)}</section>}
     </div>}
   </div>;
 }

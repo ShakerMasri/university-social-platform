@@ -149,6 +149,12 @@ for (const locale of ["en", "ar"] as const) {
           await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
           if (path === membersView) await expect(page.locator("#requests-heading")).toBeVisible();
           if (path === noAccess) await expect(page.getByRole("heading", { level: 1, name: uiText[locale].deniedTitle, exact: true })).toBeVisible();
+          // The rebuilt post page (Stage 3): the post, its vote and Replies actions, then the comments.
+          if (path === `communities/${id}/posts/${postId}`) {
+            await expect(page.locator(`#post-${postId} [data-vote]`)).toBeVisible();
+            await expect(page.locator(`#post-${postId} [data-replies-count]`)).toBeVisible();
+            await expect(page.locator("#comments-heading")).toBeVisible();
+          }
           // Each locale's run creates its own "Zoom مجتمع دراسة", so the other locale's may be listed too.
           if (path === communitySearch) await expect(page.locator('[data-search-result="community"]').filter({ hasText: "Zoom مجتمع دراسة" }).first()).toBeVisible();
           if (path.startsWith("messages/")) {

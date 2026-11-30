@@ -7,12 +7,16 @@ import { requestSignIn, confirmSignIn, updateOwnProfile } from "../../src/server
 import { newToken, digest } from "../../src/server/identity/policy";
 import { createCommunity, changeMembership } from "../../src/server/communities/service";
 import { createPost, listPosts, readPost } from "../../src/server/posts/service";
+import { createComment, listComments } from "../../src/server/comments/service";
+import { listFeed } from "../../src/server/feed/service";
+import { listForYou } from "../../src/server/feed/for-you-service";
 import { readManifest, databaseUrl, assertDatabaseIdentity } from "../../tools/database/targets";
 
 const manifest = readManifest(), name = process.env.M1B_TEST_DATABASE, upgrade = process.env.M3_POSTS_UPGRADE_DATABASE;
 for (const target of [name, upgrade]) if (!manifest.databases.some(record => record.name === target && record.kind === "test" && record.ready)) throw new Error("Owned posts test targets required");
 let db: Awaited<ReturnType<typeof createLocalDatabase>>, migration: Client;
 const options = { domains: ["university.test"], rateKey: randomBytes(32).toString("hex") }; let sequence = 0;
+const feedKey = randomBytes(32).toString("hex");
 beforeAll(async () => {
   db = await createLocalDatabase(databaseUrl(manifest, name!, "runtime"));
   const url = databaseUrl(manifest, name!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
@@ -104,7 +108,36 @@ describe("M3 posts on disposable PostgreSQL", () => {
     expect(await db.post.count({ where: { communityId: space.id } })).toBe(1);
     await deny(createPost(db, owner.token, space.id, { ...input, body: "Changed" }), 409);
     const read = await readPost(db, owner.token, space.id, results[0].id);
-    expect(Object.keys(read).sort()).toEqual(["authorName", "body", "communityId", "createdAt", "id", "resourceUrl", "title", "type", "vote"].sort());
+    expect(Object.keys(read).sort()).toEqual(["authorName", "body", "commentCount", "communityId", "createdAt", "id", "resourceUrl", "title", "type", "vote"].sort());
+  });
+
+  it("counts every comment and reply of each post in the Replies count, and nothing from other posts", async () => {
+    const owner = await actor(), member = await actor(), space = await community(owner);
+    await changeMembership(db, member.token, space.id, { action: "join" });
+    await changeMembership(db, owner.token, space.id, { action: "approve", userId: member.id });
+    const counted = await createPost(db, owner.token, space.id, content()), quiet = await createPost(db, owner.token, space.id, content());
+    const other = await community(owner, "PUBLIC"), elsewhere = await createPost(db, owner.token, other.id, content());
+    const root = await createComment(db, owner.token, space.id, counted.id, { requestId: randomUUID(), body: "Root" });
+    await createComment(db, member.token, space.id, counted.id, { requestId: randomUUID(), body: "Second root" });
+    await createComment(db, member.token, space.id, counted.id, { requestId: randomUUID(), body: "Reply", replyToId: root.id });
+    for (let i = 0; i < 4; i++) await createComment(db, owner.token, other.id, elsewhere.id, { requestId: randomUUID(), body: `Elsewhere ${i}` });
+    // Matches what the viewer's comment list shows: roots plus their replies.
+    const roots = await listComments(db, member.token, space.id, counted.id);
+    const shown = roots.items.length + roots.items.reduce((total, row) => total + row.replyCount, 0);
+    expect(shown).toBe(3);
+    expect((await readPost(db, member.token, space.id, counted.id)).commentCount).toBe(shown);
+    const listed = await listPosts(db, member.token, space.id);
+    expect(Object.fromEntries(listed.items.map(row => [row.id, row.commentCount]))).toEqual({ [counted.id]: 3, [quiet.id]: 0 });
+    const feed = await listFeed(db, member.token, new URLSearchParams(), feedKey);
+    expect(feed.items.find(row => row.id === counted.id)?.commentCount).toBe(3);
+    const forYou = await listForYou(db, member.token, new URLSearchParams(), feedKey);
+    expect(forYou.items.find(row => row.id === counted.id)?.commentCount).toBe(3);
+    // A private post's count is never read without access, and stops after removal.
+    const outsider = await actor();
+    await deny(readPost(db, outsider.token, space.id, counted.id), 404);
+    await deny(listPosts(db, outsider.token, space.id), 404);
+    await changeMembership(db, owner.token, space.id, { action: "remove", userId: member.id });
+    await deny(readPost(db, member.token, space.id, counted.id), 404);
   });
 
   it("paginates tied timestamps without duplicates and scopes detail and cursors to their community", async () => {

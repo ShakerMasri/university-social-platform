@@ -2,6 +2,8 @@ import { expect, test, type APIRequestContext, type BrowserContext } from "@play
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { syntheticTokenFor } from "./synthetic-mail";
+import { uiText } from "../../src/i18n/ui";
+import { pressWhenReady } from "./keyboard-ready";
 import { readManifest, databaseUrl, assertDatabaseIdentity } from "../../tools/database/targets";
 import { digest } from "../../src/server/identity/policy";
 import { postText } from "../../src/i18n/posts";
@@ -98,7 +100,10 @@ test("posts adversarial: private direct links, parent-ID swaps, creator authorit
     const page = await other.newPage();
     for (const locale of ["en", "ar"] as const) {
       const response = await page.goto(`/${locale}/communities/${id}/posts/${postId}`);
-      await expect(page.getByRole("main").getByRole("alert")).toHaveText(postText[locale].unavailable);
+      // The plain "no access" state: nothing about the community, no summary, no join button.
+      await expect(page.getByRole("heading", { level: 1, name: uiText[locale].deniedTitle, exact: true })).toBeVisible();
+      await expect(page.locator("[data-access-denied]")).toHaveCount(1);
+      await expect(page.locator("[data-denied-summary]")).toHaveCount(0);
       const html = await response!.text(); expect(html.includes("Private post marker") || html.includes("Private body marker")).toBe(false);
     }
   } finally { await other.close(); }
@@ -156,7 +161,7 @@ test("posts adversarial: stored markup is inert and resource links are never fet
     await page.goto(`/ar/communities/${id}/posts/${postId}`);
     await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
     expect((await page.getByRole("main").innerText()).includes(body)).toBe(true);
-    expect(await page.locator("main img, .community-description svg, main script").count()).toBe(0); expect(executed || external).toBe(false);
+    expect(await page.locator("main img, [data-content-body] svg, main script").count()).toBe(0); expect(executed || external).toBe(false);
     await expect(page.getByRole("link", { name: "https://example.test/no-preview", exact: true })).toHaveAttribute("rel", "noopener noreferrer");
   } finally { await reader.close(); }
 });
@@ -204,11 +209,11 @@ for (const locale of ["en", "ar"] as const) {
     await page.route(`**/communities/${id}/posts?after=*`, async route => { attempts++; await route.abort("failed"); });
     await page.goto(`/${locale}/communities/${id}`);
     const button = page.getByRole("button", { name: text.more, exact: true });
-    await button.focus(); await page.keyboard.press("Enter");
+    await pressWhenReady(button);
     await expect(page.getByRole("main").getByRole("alert")).toHaveText(paging.failed);
     await expect(page.getByRole("article")).toHaveCount(20); expect(attempts).toBe(1);
     await page.unroute(`**/communities/${id}/posts?after=*`);
-    await page.getByRole("button", { name: paging.retry, exact: true }).focus(); await page.keyboard.press("Enter");
+    await pressWhenReady(page.getByRole("button", { name: paging.retry, exact: true }));
     await expect(page.getByRole("article")).toHaveCount(23);
     await expect(page.locator("article:focus")).toHaveCount(1);
     await expect(page.getByRole("button", { name: text.more, exact: true })).toHaveCount(0);

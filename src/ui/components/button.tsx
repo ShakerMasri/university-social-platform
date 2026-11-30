@@ -12,6 +12,11 @@ function buttonClass(variant: ButtonVariant, size: ButtonSize, extra?: string) {
   return classNames(styles.button, styles[variant], size === "compact" && styles.compact, extra);
 }
 
+/** The button look for a plain <button> that another component renders. */
+export function buttonClassName(variant: ButtonVariant = "secondary", size: ButtonSize = "default") {
+  return buttonClass(variant, size);
+}
+
 export type ButtonProps = CommonProps & ButtonHTMLAttributes<HTMLButtonElement> & {
   /**
    * Work in progress. The button stays focusable (aria-disabled, not disabled)
@@ -42,14 +47,21 @@ export type ButtonLinkProps = CommonProps & Omit<AnchorHTMLAttributes<HTMLAnchor
   href: string;
   /** Pass false when the destination does costly or budgeted work (search). */
   prefetch?: boolean;
+  /**
+   * Render a plain <a> instead of the router link, for a jump within the
+   * same page (`#id`): the browser then fires `hashchange`, which the
+   * router's soft navigation does not.
+   */
+  plain?: boolean;
 };
 
 /** A link styled as a button, for navigation. Use Button for actions. */
-export function ButtonLink({ variant = "secondary", size = "default", icon, className, children, href, prefetch, ...props }: ButtonLinkProps) {
+export function ButtonLink({ variant = "secondary", size = "default", icon, className, children, href, prefetch, plain = false, ...props }: ButtonLinkProps) {
+  const content = <>{icon && <span className={styles.icon}>{icon}</span>}{children}</>;
+  if (plain) return <a {...props} href={href} className={buttonClass(variant, size, className)}>{content}</a>;
   return (
     <Link {...props} href={href} prefetch={prefetch} className={buttonClass(variant, size, className)}>
-      {icon && <span className={styles.icon}>{icon}</span>}
-      {children}
+      {content}
     </Link>
   );
 }

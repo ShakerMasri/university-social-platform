@@ -104,10 +104,10 @@ describe("voting on disposable PostgreSQL", () => {
       for (const id of [undefined, comment.id]) {
         const set = (active: boolean, token = member.token) => setVote(db, token, space.id, post.id, id, { value: active ? 1 : 0 });
         await deny(set(true, owner.token), 403); await deny(set(false, owner.token), 403);
-        expect(await set(true)).toEqual({ score: 1, upvotes: 1, downvotes: 0, value: 1, canVote: true });
-        expect(await set(true)).toEqual({ score: 1, upvotes: 1, downvotes: 0, value: 1, canVote: true });
-        expect(await set(false)).toEqual({ score: 0, upvotes: 0, downvotes: 0, value: 0, canVote: true });
-        expect(await set(false)).toEqual({ score: 0, upvotes: 0, downvotes: 0, value: 0, canVote: true });
+        expect(await set(true)).toEqual({ upvotes: 1, value: 1, canVote: true });
+        expect(await set(true)).toEqual({ upvotes: 1, value: 1, canVote: true });
+        expect(await set(false)).toEqual({ upvotes: 0, value: 0, canVote: true });
+        expect(await set(false)).toEqual({ upvotes: 0, value: 0, canVote: true });
       }
     }
   });
@@ -119,37 +119,45 @@ describe("voting on disposable PostgreSQL", () => {
     await migration.query('INSERT INTO "Session" (id,"userId","tokenDigest","expiresAt") VALUES ($1,$2,$3,now()+interval \'1 day\')', [randomUUID(), member.id, digest(second)]);
     for (const kind of ["post", "comment"] as const) {
       const results = await Promise.all([vote(true, kind), vote(true, kind, second)]);
-      expect(results).toEqual([{ score: 1, upvotes: 1, downvotes: 0, value: 1, canVote: true }, { score: 1, upvotes: 1, downvotes: 0, value: 1, canVote: true }]);
-      expect(await vote(true, kind, other.token)).toEqual({ score: 2, upvotes: 2, downvotes: 0, value: 1, canVote: true });
+      expect(results).toEqual([{ upvotes: 1, value: 1, canVote: true }, { upvotes: 1, value: 1, canVote: true }]);
+      expect(await vote(true, kind, other.token)).toEqual({ upvotes: 2, value: 1, canVote: true });
       const block = await locker(space.id);
       let first: Promise<unknown> | undefined, last: Promise<unknown> | undefined;
       try {
         first = vote(false, kind); await waiting(1);
         last = vote(true, kind, second); await waiting(2);
         await block.query("COMMIT"); await first;
-        expect(await last).toEqual({ score: 2, upvotes: 2, downvotes: 0, value: 1, canVote: true });
+        expect(await last).toEqual({ upvotes: 2, value: 1, canVote: true });
       } finally { await block.query("ROLLBACK"); await block.end(); await Promise.all([first, last]); }
     }
-    expect((await readPost(db, member.token, space.id, post.id)).vote).toEqual({ score: 2, upvotes: 2, downvotes: 0, value: 1, canVote: true });
-    expect((await listComments(db, member.token, space.id, post.id)).items.find(row => row.id === comment.id)?.vote).toEqual({ score: 2, upvotes: 2, downvotes: 0, value: 1, canVote: true });
+    expect((await readPost(db, member.token, space.id, post.id)).vote).toEqual({ upvotes: 2, value: 1, canVote: true });
+    expect((await listComments(db, member.token, space.id, post.id)).items.find(row => row.id === comment.id)?.vote).toEqual({ upvotes: 2, value: 1, canVote: true });
   });
 
-  it("counts each direction independently and excludes neutral markers on every target", async () => {
+  it("shows only upvote totals, stores downvotes and excludes neutral markers on every target", async () => {
     const { owner, member, space, post, comment } = await setup(), opposite = await actor(), neutral = await actor();
     for (const voter of [opposite, neutral]) await changeMembership(db, voter.token, space.id, { action: "join" });
     const reply = await createComment(db, owner.token, space.id, post.id, { requestId: randomUUID(), body: "Separate totals", replyToId: comment.id });
+    // Downvotes never appear in a summary (owner decision 2026-11-29), so they
+    // are checked where they are kept: the vote rows themselves.
+    const stored = async (id: string | undefined) => {
+      const rows = id ? await db.commentVote.findMany({ where: { commentId: id }, select: { value: true } }) : await db.postVote.findMany({ where: { postId: post.id }, select: { value: true } });
+      return { up: rows.filter(row => row.value === 1).length, down: rows.filter(row => row.value === -1).length };
+    };
     for (const id of [undefined, comment.id, reply.id]) {
       const set = (token: string, value: number) => setVote(db, token, space.id, post.id, id, { value });
       await set(member.token, 1); await set(opposite.token, -1); await set(neutral.token, 1);
-      expect(await set(neutral.token, 0)).toEqual({ score: 0, upvotes: 1, downvotes: 1, value: 0, canVote: true });
-      expect(await set(member.token, -1)).toEqual({ score: -2, upvotes: 0, downvotes: 2, value: -1, canVote: true });
-      expect(await set(opposite.token, -1)).toEqual({ score: -2, upvotes: 0, downvotes: 2, value: -1, canVote: true });
-      expect(await set(member.token, 0)).toEqual({ score: -1, upvotes: 0, downvotes: 1, value: 0, canVote: true });
-      expect(await set(member.token, 1)).toEqual({ score: 0, upvotes: 1, downvotes: 1, value: 1, canVote: true });
+      expect(await set(neutral.token, 0)).toEqual({ upvotes: 1, value: 0, canVote: true }); expect(await stored(id)).toEqual({ up: 1, down: 1 });
+      expect(await set(member.token, -1)).toEqual({ upvotes: 0, value: -1, canVote: true }); expect(await stored(id)).toEqual({ up: 0, down: 2 });
+      expect(await set(opposite.token, -1)).toEqual({ upvotes: 0, value: -1, canVote: true }); expect(await stored(id)).toEqual({ up: 0, down: 2 });
+      expect(await set(member.token, 0)).toEqual({ upvotes: 0, value: 0, canVote: true }); expect(await stored(id)).toEqual({ up: 0, down: 1 });
+      expect(await set(member.token, 1)).toEqual({ upvotes: 1, value: 1, canVote: true }); expect(await stored(id)).toEqual({ up: 1, down: 1 });
     }
-    expect((await readPost(db, member.token, space.id, post.id)).vote).toEqual({ score: 0, upvotes: 1, downvotes: 1, value: 1, canVote: true });
+    expect((await readPost(db, member.token, space.id, post.id)).vote).toEqual({ upvotes: 1, value: 1, canVote: true });
     const roots = await listComments(db, member.token, space.id, post.id), children = await listComments(db, member.token, space.id, post.id, undefined, comment.id);
-    for (const row of [roots.items[0], children.items[0]]) expect(row.vote).toEqual({ score: 0, upvotes: 1, downvotes: 1, value: 1, canVote: true });
+    for (const row of [roots.items[0], children.items[0]]) expect(row.vote).toEqual({ upvotes: 1, value: 1, canVote: true });
+    // The downvoter sees their own vote, but still no total.
+    expect((await readPost(db, opposite.token, space.id, post.id)).vote).toEqual({ upvotes: 1, value: -1, canVote: true });
   });
 
   it("switches signed votes on posts, comments and replies without notifying on toggles", async () => {
@@ -159,16 +167,16 @@ describe("voting on disposable PostgreSQL", () => {
     for (const id of [undefined, comment.id, reply.id]) {
       const set = (value: number, token = member.token) => setVote(db, token, space.id, post.id, id, { value });
       const where = { postId: post.id, commentId: id ?? null, kind: "UPVOTE" as const };
-      expect(await set(-1)).toEqual({ score: -1, upvotes: 0, downvotes: 1, value: -1, canVote: true });
+      expect(await set(-1)).toEqual({ upvotes: 0, value: -1, canVote: true });
       expect(await db.notification.count({ where })).toBe(0);
-      expect(await Promise.all([set(1), set(1)])).toEqual([{ score: 1, upvotes: 1, downvotes: 0, value: 1, canVote: true }, { score: 1, upvotes: 1, downvotes: 0, value: 1, canVote: true }]);
+      expect(await Promise.all([set(1), set(1)])).toEqual([{ upvotes: 1, value: 1, canVote: true }, { upvotes: 1, value: 1, canVote: true }]);
       expect(await db.notification.count({ where })).toBe(1);
-      expect(await set(-1)).toEqual({ score: -1, upvotes: 0, downvotes: 1, value: -1, canVote: true });
-      expect(await set(0)).toEqual({ score: 0, upvotes: 0, downvotes: 0, value: 0, canVote: true });
+      expect(await set(-1)).toEqual({ upvotes: 0, value: -1, canVote: true });
+      expect(await set(0)).toEqual({ upvotes: 0, value: 0, canVote: true });
       const row = id ? await db.commentVote.findUniqueOrThrow({ where: { commentId_userId: { commentId: id, userId: member.id } } }) : await db.postVote.findUniqueOrThrow({ where: { postId_userId: { postId: post.id, userId: member.id } } });
       expect(row.value).toBe(0); expect(row.firstUpvotedAt).not.toBeNull();
       await set(1); expect(await db.notification.count({ where })).toBe(1);
-      expect(await set(-1, other.token)).toEqual({ score: 0, upvotes: 1, downvotes: 1, value: -1, canVote: true });
+      expect(await set(-1, other.token)).toEqual({ upvotes: 1, value: -1, canVote: true });
       const notification = await db.notification.findFirstOrThrow({ where });
       expect(notification.recipientId).toBe(owner.id);
       const target = await notificationTarget(db, owner.token, notification.id);
@@ -239,9 +247,10 @@ describe("voting on disposable PostgreSQL", () => {
         await vote(true, kind);
       }
       const read = await readPost(db, owner.token, space.id, post.id);
-      expect(read.vote).toEqual({ score: 1, upvotes: 1, downvotes: 0, value: 0, canVote: false });
-      expect(Object.keys(read.vote).sort()).toEqual(["canVote", "downvotes", "score", "upvotes", "value"]);
-      expect((await listPosts(db, member.token, space.id)).items.find(row => row.id === post.id)?.vote).toEqual({ score: 1, upvotes: 1, downvotes: 0, value: 1, canVote: true });
+      expect(read.vote).toEqual({ upvotes: 1, value: 0, canVote: false });
+      // Owner decision 2026-11-29: no downvote total or net score leaves the server.
+      expect(Object.keys(read.vote).sort()).toEqual(["canVote", "upvotes", "value"]);
+      expect((await listPosts(db, member.token, space.id)).items.find(row => row.id === post.id)?.vote).toEqual({ upvotes: 1, value: 1, canVote: true });
       await deny(setVote(db, member.token, space.id, randomUUID(), comment.id, { value: 1 }), 404);
       const other = await createPost(db, owner.token, space.id, { requestId: randomUUID(), type: "DISCUSSION", title: "Other", body: "Other" });
       await deny(setVote(db, member.token, space.id, other.id, comment.id, { value: 1 }), 404);
@@ -253,8 +262,8 @@ describe("voting on disposable PostgreSQL", () => {
       if (visibility === "PRIVATE") {
         await deny(readPost(db, member.token, space.id, post.id), 404); await deny(listComments(db, member.token, space.id, post.id), 404);
       } else {
-        expect((await readPost(db, member.token, space.id, post.id)).vote).toEqual({ score: 1, upvotes: 1, downvotes: 0, value: 1, canVote: false });
-        expect((await listComments(db, member.token, space.id, post.id)).items[0].vote).toEqual({ score: 1, upvotes: 1, downvotes: 0, value: 1, canVote: false });
+        expect((await readPost(db, member.token, space.id, post.id)).vote).toEqual({ upvotes: 1, value: 1, canVote: false });
+        expect((await listComments(db, member.token, space.id, post.id)).items[0].vote).toEqual({ upvotes: 1, value: 1, canVote: false });
       }
     }
   });

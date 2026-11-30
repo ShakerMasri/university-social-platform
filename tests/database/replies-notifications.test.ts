@@ -276,7 +276,7 @@ describe("reply threads and atomic notification delivery", () => {
     expect((await db.notification.findMany({ where: { commentId: second.id } })).map(row => row.recipientId).sort()).toEqual([owner.id, member.id].sort());
     expect((await listComments(db, member.token, space.id, post.id)).items.map(row => row.id)).toEqual([comment.id]);
     expect((await listComments(db, member.token, space.id, post.id, undefined, comment.id)).items.map(row => row.id)).toEqual([first.id, second.id]);
-    expect(await setVote(db, owner.token, space.id, post.id, second.id, { value: 1 })).toEqual({ score: 1, upvotes: 1, downvotes: 0, value: 1, canVote: true });
+    expect(await setVote(db, owner.token, space.id, post.id, second.id, { value: 1 })).toEqual({ upvotes: 1, value: 1, canVote: true });
     await deny(setVote(db, third.token, space.id, post.id, second.id, { value: 1 }), 403);
   });
 

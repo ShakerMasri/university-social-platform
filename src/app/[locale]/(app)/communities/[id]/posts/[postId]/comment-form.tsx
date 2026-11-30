@@ -5,7 +5,9 @@ import type { Locale } from "@/i18n/locales";
 import { commentText } from "@/i18n/comments";
 import { commentInput } from "@/server/comments/policy";
 import { useHydrated } from "@/app/use-hydrated";
+import { Button } from "@/ui/components/button";
 import { commentResponse, type CommentItem } from "../../../content-data";
+import styles from "./discussion.module.css";
 
 export function CommentForm({ locale, communityId, postId, onPublished, replyToId }: { locale: Locale; communityId: string; postId: string; onPublished: (comment: CommentItem) => void; replyToId?: string }) {
   const hydrated = useHydrated(), text = commentText[locale], formId = useId();
@@ -40,10 +42,10 @@ export function CommentForm({ locale, communityId, postId, onPublished, replyToI
     } catch { notify(text.failed); }
     finally { submitting.current = false; setBusy(false); }
   }
-  return <div className="comment-composer">
-    <form onSubmit={submit} aria-busy={busy}>
-      <label htmlFor={`${formId}-body`}>{replyToId ? replyText[locale].body : text.body}</label>
-      <textarea id={`${formId}-body`} name="body" rows={2} required dir="auto" disabled={busy || !hydrated} aria-describedby={`${formId}-limits`} />
-      <div className="composer-actions"><p id={`${formId}-limits`}>{text.limits}</p><button type="submit" disabled={busy || !hydrated}>{busy ? text.busy : replyToId ? replyText[locale].publish : text.publish}</button></div>
-    </form><p ref={feedback} role="status" tabIndex={-1}>{message}</p></div>;
+  return <div className={styles.composer} data-composer="">
+    <form className={styles.form} onSubmit={submit} aria-busy={busy}>
+      <label className={styles.label} htmlFor={`${formId}-body`}>{replyToId ? replyText[locale].body : text.body}</label>
+      <textarea className={styles.textarea} id={`${formId}-body`} name="body" rows={2} required dir="auto" disabled={busy || !hydrated} aria-describedby={`${formId}-limits`} />
+      <div className={styles.composerFooter}><p className={styles.hint} id={`${formId}-limits`}>{text.limits}</p><Button type="submit" size="compact" disabled={busy || !hydrated}>{busy ? text.busy : replyToId ? replyText[locale].publish : text.publish}</Button></div>
+    </form><p className={styles.status} ref={feedback} role="status" tabIndex={-1}>{message}</p></div>;
 }

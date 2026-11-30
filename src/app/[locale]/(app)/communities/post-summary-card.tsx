@@ -5,7 +5,9 @@ import type { PostType } from "@/server/posts/policy";
 import { Avatar } from "@/ui/components/avatar";
 import { Badge, type BadgeTone } from "@/ui/components/badge";
 import { excerpt } from "@/ui/excerpt";
+import { formatDateTime } from "@/ui/display-time";
 import { VoteControl } from "./vote-control";
+import { RepliesLink } from "./replies-link";
 import type { PostItem } from "./content-data";
 import styles from "./post-summary-card.module.css";
 
@@ -16,8 +18,8 @@ const typeTone: Record<PostType, BadgeTone> = {
 /**
  * A post in a list (Home feed; community pages in a later part): who wrote
  * it, where and when, its type, title and a short excerpt, then the actions.
- * The title is the link to the post. Replies, save and share join the action
- * row in Stage 3; the vote control stays as it is until then.
+ * The title is the link to the post. The action row holds the votes (upvote
+ * count only) and the Replies count; save and share join it in Stage 3.
  */
 export function PostSummaryCard({ locale, post, community, note }: {
   locale: Locale;
@@ -41,7 +43,7 @@ export function PostSummaryCard({ locale, post, community, note }: {
           <bdi className={styles.author}>{author}</bdi>
           <p className={styles.meta}>
             {community && <>{text.inCommunity} <Link prefetch={false} href={`/${locale}/communities/${community.id}`}><bdi>{community.name}</bdi></Link> · </>}
-            <time dateTime={post.createdAt.toISOString()}>{post.createdAt.toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" })}</time>
+            <time dateTime={post.createdAt.toISOString()}>{formatDateTime(post.createdAt, locale)}</time>
           </p>
         </div>
         <Badge tone={typeTone[post.type]} className={styles.type}>{text.types[post.type]}</Badge>
@@ -58,6 +60,7 @@ export function PostSummaryCard({ locale, post, community, note }: {
       )}
       <div className={styles.actions}>
         <VoteControl initial={post.vote} endpoint={`/api/communities/${post.communityId}/posts/${post.id}/vote`} locale={locale} />
+        <RepliesLink locale={locale} href={`${href}#comments-heading`} count={post.commentCount} />
       </div>
     </article>
   );

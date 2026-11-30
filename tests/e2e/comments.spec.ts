@@ -2,6 +2,7 @@ import { expect, test, type APIRequestContext, type BrowserContext } from "@play
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { syntheticTokenFor } from "./synthetic-mail";
+import { pressWhenReady } from "./keyboard-ready";
 import { readManifest, databaseUrl, assertDatabaseIdentity } from "../../tools/database/targets";
 import { digest } from "../../src/server/identity/policy";
 import { commentText } from "../../src/i18n/comments";
@@ -9,6 +10,7 @@ import { paginationText } from "../../src/i18n/pagination";
 import { postText } from "../../src/i18n/posts";
 import { communityText } from "../../src/i18n/communities";
 import { uiText } from "../../src/i18n/ui";
+import { formatDateTime } from "../../src/ui/display-time";
 
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
@@ -115,13 +117,16 @@ for (const locale of ["en", "ar"] as const) {
       await page.goto(`/${locale}/communities/${id}/posts/${postId}`);
       await expect(page.getByText(text.empty, { exact: true })).toBeVisible();
       await page.getByLabel(text.body, { exact: true }).fill(body);
-      await page.getByRole("button", { name: text.publish, exact: true }).focus(); await page.keyboard.press("Enter");
+      await pressWhenReady(page.getByRole("button", { name: text.publish, exact: true }));
       await expect(page.getByText(body, { exact: true })).toBeVisible();
       await expect(page.getByRole("main").getByRole("status")).toContainText(text.saved);
       await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
       await expect(page.getByLabel(text.body, { exact: true })).toHaveValue("");
-      expect(await page.locator("main script, main img, .community-description svg").count()).toBe(0);
-      expect(await page.locator("article p:has(time) bdi").last().textContent()).toBe("كاتب Author 😀");
+      expect(await page.locator("main script, main img, [data-content-body] svg").count()).toBe(0);
+      // The mixed-script author name labels the comment and keeps its own direction.
+      const latest = page.locator('[id^="comment-"]').last();
+      await expect(latest).toHaveAccessibleName("كاتب Author 😀");
+      await expect(latest.locator("bdi", { hasText: "كاتب Author 😀" })).toHaveCount(1);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     }
     expect(executed).toBe(false);
@@ -134,11 +139,11 @@ for (const locale of ["en", "ar"] as const) {
     await page.goto(`/${locale}/communities/${id}/posts/${postId}`);
     const section = page.getByRole("region", { name: commentText[locale].title });
     await expect(section.getByRole("article")).toHaveCount(20);
-    expect(await section.locator("article .community-description").allTextContents()).toEqual(ids.slice(0, 20));
+    expect(await section.locator("article [data-content-body]").allTextContents()).toEqual(ids.slice(0, 20));
     const initialUrl = page.url();
     await page.getByRole("button", { name: commentText[locale].more, exact: true }).scrollIntoViewIfNeeded();
     await expect(section.getByRole("article")).toHaveCount(23);
-    expect(await section.locator("article .community-description").allTextContents()).toEqual(ids);
+    expect(await section.locator("article [data-content-body]").allTextContents()).toEqual(ids);
     await expect(page.getByRole("button", { name: commentText[locale].more, exact: true })).toHaveCount(0);
     expect(page.url()).toBe(initialUrl);
     expect((await context.request.get(`/api/communities/${id}/posts/${other}/comments?after=${ids[19]}`)).status()).toBe(404);
@@ -167,7 +172,7 @@ for (const locale of ["en", "ar"] as const) {
     }
     await expect(page.getByRole("region", { name: text.justPublished })).toHaveCount(0);
     await expect(page.getByText(marker, { exact: true })).toHaveCount(1);
-    expect(await section.getByRole("article").last().locator(".community-description").textContent()).toBe(marker);
+    expect(await section.getByRole("article").last().locator("[data-content-body]").textContent()).toBe(marker);
   });
 
   test(`${locale}: pagination failures preserve loaded comments and allow a keyboard retry`, async ({ context, page }) => {
@@ -182,7 +187,7 @@ for (const locale of ["en", "ar"] as const) {
     await expect(page.getByRole("region", { name: text.title }).getByRole("article")).toHaveCount(20);
     expect(attempts).toBe(1);
     await page.unroute(`**/posts/${postId}/comments?after=*`);
-    await page.getByRole("button", { name: paging.retry, exact: true }).focus(); await page.keyboard.press("Enter");
+    await pressWhenReady(page.getByRole("button", { name: paging.retry, exact: true }));
     await expect(page.getByRole("region", { name: text.title }).getByRole("article")).toHaveCount(23);
     await expect(page.locator("article:focus")).toHaveCount(1);
   });
@@ -237,9 +242,8 @@ for (const kind of ["comments", "posts"] as const) {
       expect((await post(context.request, `/api/communities/${id}/memberships`, { action: "remove", userId: member })).status()).toBe(200);
       await page.getByRole("button", { name: kind === "comments" ? commentText.en.more : communityText.en.morePosts, exact: true }).scrollIntoViewIfNeeded();
       await expect(page.getByRole("article")).toHaveCount(0);
-      // Comments keep their own alert; the rebuilt community page re-renders as "no access".
-      if (kind === "comments") await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
-      else await expect(page.getByRole("heading", { level: 1, name: uiText.en.deniedTitle, exact: true })).toBeVisible();
+      // Both rebuilt pages re-render as the plain "no access" state.
+      await expect(page.getByRole("heading", { level: 1, name: uiText.en.deniedTitle, exact: true })).toBeVisible();
       await expect(page.getByRole("button", { name: kind === "comments" ? commentText.en.publish : postText.en.publish, exact: true })).toHaveCount(0);
       expect((await page.getByRole("main").innerText()).includes("Private scroll marker")).toBe(false);
       expect((await page.getByRole("main").innerText()).includes("Private just-published marker")).toBe(false);
@@ -273,9 +277,10 @@ test("comments: private pending/nonmember denial, forged authority/CSRF, parent 
     expect((await other.request.get(`${path}?after=${listing.items[0].id}`)).status()).toBe(404);
     expect((await post(other.request, path, data)).status()).toBe(404);
     const page = await other.newPage();
-    for (const locale of ["en", "ar"]) {
+    for (const locale of ["en", "ar"] as const) {
       const response = await page.goto(`/${locale}/communities/${id}/posts/${postId}`);
       expect((await response!.text()).includes("Private comment marker")).toBe(false);
+      await expect(page.getByRole("heading", { level: 1, name: uiText[locale].deniedTitle, exact: true })).toBeVisible();
       await expect(page.locator("#comments-heading")).toHaveCount(0);
     }
   } finally { await other.close(); }
@@ -333,3 +338,58 @@ test("comments: malformed Unicode is rejected without consuming a submission key
   expect(listing.items).toHaveLength(1);
   expect(listing.items[0]).toMatchObject({ id: (await response.json() as { id: string }).id, body: data.body });
 });
+
+// Owner decision 2026-11-30: post and comment times use one display time zone
+// (the campus zone, Asia/Hebron by default) on the server and in the browser,
+// so a browser in another zone hydrates the same text with no mismatch.
+for (const timezoneId of ["UTC", "America/New_York"]) for (const locale of ["en", "ar"] as const) {
+  test(`${locale}: post and comment times show the campus time zone with no hydration error in a ${timezoneId} browser`, async ({ context, browser }) => {
+    await signIn(context, "Time author"); const id = await space(context), postId = await parent(context, id);
+    const saved = await post(context.request, `/api/communities/${id}/posts/${postId}/comments`, comment()); expect(saved.status()).toBe(201);
+    const commentId = (await saved.json() as { id: string }).id;
+    const read = await (await context.request.get(`/api/communities/${id}/posts/${postId}`)).json() as { post: { createdAt: string } };
+    const listed = await (await context.request.get(`/api/communities/${id}/posts/${postId}/comments`)).json() as { items: { id: string; createdAt: string }[] };
+    const instants = [[`#post-${postId}`, read.post.createdAt], [`#comment-${commentId}`, listed.items.find(row => row.id === commentId)!.createdAt]] as const;
+    const reader = await browser.newContext({ baseURL: origin, timezoneId });
+    try {
+      await signIn(reader, "Time reader");
+      expect((await post(reader.request, `/api/communities/${id}/memberships`, { action: "join" })).status()).toBe(200);
+      const page = await reader.newPage(), problems: string[] = [];
+      page.on("console", message => { if (message.type() === "error") problems.push(message.text()); });
+      page.on("pageerror", error => problems.push(error.message));
+      for (const path of [`/${locale}/communities/${id}/posts/${postId}`, `/${locale}/communities/${id}`]) {
+        const html = await (await page.goto(path))!.text();
+        // Hydrated: the reader's vote buttons are enabled only after hydration.
+        await expect(page.locator(`#post-${postId} [data-vote] button`).first()).toBeEnabled();
+        expect(await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)).toBe(timezoneId);
+        for (const [selector, iso] of instants) {
+          if (selector.startsWith("#comment-") && !path.includes("/posts/")) continue;
+          const expected = formatDateTime(new Date(iso), locale, "Asia/Hebron"), time = page.locator(`${selector} time`).first();
+          await expect(time).toHaveText(expected);
+          await expect(time).toHaveAttribute("datetime", new Date(iso).toISOString());
+          expect(html, `${path} ${selector}`).toContain(expected);
+        }
+      }
+      expect(problems.filter(text => /hydrat|#418|#419|#423|#425/i.test(text))).toEqual([]);
+    } finally { await reader.close(); }
+  });
+}
+
+for (const locale of ["en", "ar"] as const) {
+  test(`${locale}: the post page's Replies link moves focus to the comments heading, also when used again`, async ({ context, page }) => {
+    await signIn(context, "Focus author"); const id = await space(context), postId = await parent(context, id);
+    await page.goto(`/${locale}/communities/${id}/posts/${postId}`);
+    // Hydrated (the focus handler is client code): the comment form is enabled.
+    await expect(page.getByRole("button", { name: commentText[locale].publish, exact: true })).toBeEnabled();
+    const link = page.locator(`#post-${postId}`).getByRole("link", { name: `${postText[locale].replies}: ${new Intl.NumberFormat(locale).format(0)}`, exact: true });
+    const heading = page.locator("#comments-heading");
+    // Wait for the page's own hashchange handling (it focuses the heading too)
+    // before using the link again, so the second check is not a race with it.
+    const handled = page.evaluate(() => new Promise<void>(resolve => addEventListener("hashchange", () => requestAnimationFrame(() => resolve()), { once: true })));
+    await link.focus(); await page.keyboard.press("Enter"); await handled;
+    await expect(heading).toBeFocused(); await expect(page).toHaveURL(/#comments-heading$/);
+    // The address already ends in #comments-heading: no hashchange, focus still moves.
+    await link.focus(); await expect(link).toBeFocused(); await page.keyboard.press("Enter");
+    await expect(heading).toBeFocused();
+  });
+}

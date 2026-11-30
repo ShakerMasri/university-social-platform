@@ -94,15 +94,14 @@ function Gallery({ locale, text }: { locale: Locale; text: ComponentPreviewText 
   const [saved, setSaved] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogCloses, setDialogCloses] = useState(0);
-  const [vote, setVote] = useState<{ up: number; down: number; current: VoteDirection | null }>({ up: 12, down: 1, current: null });
+  const [vote, setVote] = useState<{ upvotes: number; current: VoteDirection | null }>({ upvotes: 12, current: null });
   const typeOptions = postTypes.map((type) => ({ value: type, label: types[type], tone: postTone[type] }));
 
   function applyVote(direction: VoteDirection) {
     setVote((state) => {
       const next = state.current === direction ? null : direction;
-      const up = state.up - (state.current === "up" ? 1 : 0) + (next === "up" ? 1 : 0);
-      const down = state.down - (state.current === "down" ? 1 : 0) + (next === "down" ? 1 : 0);
-      return { up, down, current: next };
+      const upvotes = state.upvotes - (state.current === "up" ? 1 : 0) + (next === "up" ? 1 : 0);
+      return { upvotes, current: next };
     });
   }
 
@@ -241,10 +240,10 @@ function Gallery({ locale, text }: { locale: Locale; text: ComponentPreviewText 
 
       <Section title={text.votes}>
         <div className={styles.row}>
-          <span className={styles.labelled}>{text.voteNone}<VoteControl up={5} down={0} current={null} locale={locale} labels={votes} onVote={() => {}} /></span>
-          <span className={styles.labelled}>{text.voteUp}<VoteControl up={6} down={0} current="up" locale={locale} labels={votes} onVote={() => {}} /></span>
-          <span className={styles.labelled}>{text.voteDown}<VoteControl up={5} down={1} current="down" locale={locale} labels={votes} onVote={() => {}} /></span>
-          <span className={styles.labelled}>{text.voteReadOnly}<VoteControl up={1250} down={3} current={null} locale={locale} labels={votes} /></span>
+          <span className={styles.labelled}>{text.voteNone}<VoteControl upvotes={5} current={null} locale={locale} labels={votes} onVote={() => {}} /></span>
+          <span className={styles.labelled}>{text.voteUp}<VoteControl upvotes={6} current="up" locale={locale} labels={votes} onVote={() => {}} /></span>
+          <span className={styles.labelled}>{text.voteDown}<VoteControl upvotes={5} current="down" locale={locale} labels={votes} onVote={() => {}} /></span>
+          <span className={styles.labelled}>{text.voteReadOnly}<VoteControl upvotes={1250} current={null} locale={locale} labels={votes} /></span>
         </div>
       </Section>
 

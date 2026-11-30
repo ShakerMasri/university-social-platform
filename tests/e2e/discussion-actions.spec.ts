@@ -3,10 +3,12 @@ import { randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { readManifest, databaseUrl, assertDatabaseIdentity } from "../../tools/database/targets";
 import { syntheticTokenFor } from "./synthetic-mail";
+import { pressWhenReady } from "./keyboard-ready";
 import { headerHomeLink, openNotificationsFromShell, openProfileFromShell } from "./shell-navigation";
 import { commentText } from "../../src/i18n/comments";
 import { replyText } from "../../src/i18n/replies";
 import { voteText } from "../../src/i18n/votes";
+import { postText } from "../../src/i18n/posts";
 import { notificationText } from "../../src/i18n/notifications";
 import { paginationText } from "../../src/i18n/pagination";
 
@@ -98,13 +100,13 @@ for (const status of [401, 403]) for (const loader of ["initial", "pagination"] 
       const { commentId, path, documentPath } = await pagedPrivateReplies(context, member, "en"), page = await member.newPage(), text = replyText.en, endpoint = `${path}/${commentId}/replies`;
       await page.goto(documentPath);
       const root = page.locator(`#comment-${commentId}`), thread = root.locator(".."), body = thread.getByRole("textbox", { name: text.body, exact: true });
-      if (loader === "pagination") { await thread.getByRole("button", { name: text.show, exact: true }).click(); await expect(thread.locator(".comment-replies article")).toHaveCount(20); }
+      if (loader === "pagination") { await thread.getByRole("button", { name: text.show, exact: true }).click(); await expect(thread.locator("[data-replies] article")).toHaveCount(20); }
       await root.getByRole("button", { name: text.reply, exact: true }).click(); await body.fill("Discard on explicit denial");
       refresh = await holdRefresh(page, documentPath);
       const pattern = loader === "initial" ? `**${endpoint}` : `**${endpoint}?after=*`;
       await page.route(pattern, route => route.fulfill({ status, json: {} }));
       await thread.getByRole("button", { name: loader === "initial" ? text.show : text.more, exact: true }).click(); await refresh.started;
-      await expect(thread.locator(".comment-composer")).toHaveCount(0);
+      await expect(thread.locator("[data-composer]")).toHaveCount(0);
       await expect(root.getByRole("button", { name: text.reply, exact: true })).toHaveCount(0);
       await expect(thread.getByRole("alert")).toHaveText(text.failed);
       await page.unroute(pattern); refresh.release();
@@ -124,7 +126,7 @@ for (const locale of ["en", "ar"] as const) {
         // that denial must clear alongside visible and hidden drafts.
         await page.goto(documentPath); await page.setViewportSize({ width: 320, height: 900 });
         const root = page.locator(`#comment-${commentId}`), thread = root.locator(".."), body = thread.getByRole("textbox", { name: text.body, exact: true });
-        await thread.getByRole("button", { name: text.show, exact: true }).click(); await expect(thread.locator(".comment-replies article")).toHaveCount(20);
+        await thread.getByRole("button", { name: text.show, exact: true }).click(); await expect(thread.locator("[data-replies] article")).toHaveCount(20);
         const first = await (await member.request.get(`${path}/${commentId}/replies`)).json() as { items: { id: string }[] };
         await root.getByRole("button", { name: text.reply, exact: true }).click(); await body.fill("Local publication cleared on denial");
         await thread.getByRole("button", { name: text.publish, exact: true }).click(); await expect(thread.getByText("Local publication cleared on denial", { exact: true })).toBeVisible();
@@ -155,14 +157,14 @@ for (const locale of ["en", "ar"] as const) {
         await post(context, `/api/communities/${id}/memberships`, { action: "remove", userId }, 200);
         refresh = await holdRefresh(page, documentPath);
         const denied = page.waitForResponse(response => response.url().includes(`${path}/${commentId}/replies?after=`) && response.status() === 404);
-        await thread.getByRole("button", { name: text.more, exact: true }).focus(); await page.keyboard.press("Enter"); await denied; await refresh.started;
-        await expect(thread.locator(".comment-composer")).toHaveCount(0);
+        await pressWhenReady(thread.getByRole("button", { name: text.more, exact: true })); await denied; await refresh.started;
+        await expect(thread.locator("[data-composer]")).toHaveCount(0);
         await expect(thread.getByText("Local publication cleared on denial", { exact: true })).toHaveCount(0);
         await expect(root.getByRole("button", { name: text.reply, exact: true })).toHaveCount(0);
-        await expect(thread.locator(".comment-replies article")).toHaveCount(0);
+        await expect(thread.locator("[data-replies] article")).toHaveCount(0);
         const focus = headerHomeLink(page, locale); await focus.focus();
         await releaseResponse(page);
-        await expect(focus).toBeFocused(); await expect(thread.locator(".comment-composer")).toHaveCount(0);
+        await expect(focus).toBeFocused(); await expect(thread.locator("[data-composer]")).toHaveCount(0);
         await expect(thread.getByRole("status")).toHaveCount(0); await expect(thread.getByText(marker, { exact: true })).toHaveCount(0);
         // Retrying a read under stale page props must not reopen any composer.
         await thread.getByRole("button", { name: text.show, exact: true }).click(); await expect(thread.getByRole("alert")).toHaveText(text.failed);
@@ -206,8 +208,8 @@ for (const locale of ["en", "ar"] as const) {
         await root.getByRole("button", { name: text.reply, exact: true }).click(); await thread.getByRole("button", { name: text.publish, exact: true }).click(); await expect(body).toHaveValue("");
         expect(attempts).toHaveLength(2); expect(attempts[0]).toEqual(attempts[1]);
         await page.unroute(`**${path}/${commentId}/replies?after=*`);
-        await thread.getByRole("button", { name: paginationText[locale].retry, exact: true }).focus(); await page.keyboard.press("Enter");
-        await expect(thread.locator(".comment-replies article")).toHaveCount(23); await expect(thread.locator(".comment-replies article:focus")).toHaveCount(1);
+        await pressWhenReady(thread.getByRole("button", { name: paginationText[locale].retry, exact: true }));
+        await expect(thread.locator("[data-replies] article")).toHaveCount(23); await expect(thread.locator("[data-replies] article:focus")).toHaveCount(1);
         expect((await (await member.request.get(`${path}/${commentId}/replies?after=${first.items.at(-1)!.id}`)).json()).items.filter((row: { body: string }) => row.body === "Ambiguous retry survives transient read")).toHaveLength(1);
       } finally { await member.close(); }
     });
@@ -313,7 +315,7 @@ for (const locale of ["en", "ar"] as const) {
         const first = await (await context.request.get(path)).json() as { next: string };
         const next = await (await context.request.get(`${path}?after=${first.next}`)).json() as { items: { id: string }[] };
         expect(next.items).toHaveLength(2); expect(next.items[1].id).toBe(rootId);
-        await section.getByRole("button", { name: text.more, exact: true }).focus(); await page.keyboard.press("Enter");
+        await pressWhenReady(section.getByRole("button", { name: text.more, exact: true }));
         await expect(section.getByRole("article")).toHaveCount(22);
         await expect(section.getByRole("region", { name: text.justPublished })).toHaveCount(0);
         await expect(page.locator(`#comment-${next.items[0].id}`)).toBeFocused();
@@ -515,10 +517,10 @@ for (const locale of ["en", "ar"] as const) {
       await signIn(voter, locale); await post(voter, `/api/communities/${id}/memberships`, { action: "join" }, 200);
       const page = await voter.newPage(); await page.setViewportSize({ width: 320, height: 900 });
       await page.goto(`/${locale}/communities/${id}/posts/${postId}`);
-      await page.getByRole("button", { name: replyText[locale].show, exact: true }).click();
+      await pressWhenReady(page.getByRole("button", { name: replyText[locale].show, exact: true }));
       await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
       for (const [targetId, suffix, choice] of [[`post-${postId}`, "", 1], [`comment-${commentId}`, `/comments/${commentId}`, -1], [`comment-${replyId}`, `/comments/${replyId}`, 1]] as const) {
-        const target = page.locator(`#${targetId}`), group = target.getByRole("group", { name: text.group });
+        const area = page.locator(`#${targetId} [data-vote]`), group = area.getByRole("group", { name: text.group });
         const action = group.getByRole("button", { name: choice === 1 ? text.add : text.down, exact: true });
         const endpoint = `/api/communities/${id}/posts/${postId}${suffix}/vote`;
         const attempts: unknown[] = [];
@@ -528,25 +530,24 @@ for (const locale of ["en", "ar"] as const) {
           attempts.push(route.request().postDataJSON());
           return attempts.length === 1 ? route.fulfill({ status: 503, json: {} }) : route.continue();
         });
-        await action.click(); await expect(group.locator("[aria-live]")).toHaveText(text.failed);
+        await pressWhenReady(action); await expect(area.locator("[aria-live]")).toHaveText(text.failed);
         await expect(action).toHaveAttribute("aria-pressed", "false");
-        await expect(group.locator(".vote-up-count")).toHaveText(`${text.upvotes}: ${(0).toLocaleString(locale)}`);
-        await expect(group.locator(".vote-down-count")).toHaveText(`${text.downvotes}: ${(0).toLocaleString(locale)}`);
-        const retry = group.getByRole("button", { name: text.retry, exact: true });
+        await expect(group.locator('[data-vote-count="up"]')).toHaveText(`${text.upvotes}: ${(0).toLocaleString(locale)}`);
+        await expect(group.locator("[data-vote-count]")).toHaveCount(1);
+        const retry = area.getByRole("button", { name: text.retry, exact: true });
         for (const width of [320, 1280]) {
           await page.setViewportSize({ width, height: 900 });
           await expect(retry).toBeVisible();
-          expect(await group.evaluate(element => {
+          expect(await area.evaluate(element => {
             const card = element.closest("article")!.getBoundingClientRect(), control = element.getBoundingClientRect();
-            const feedback = element.querySelector("[aria-live]")!.getBoundingClientRect();
             const children = [...element.querySelectorAll("button, [aria-live]")].map(child => child.getBoundingClientRect());
             return document.documentElement.scrollWidth <= innerWidth && control.left >= card.left && control.right <= card.right &&
-              feedback.left >= control.left && feedback.right <= control.right && children.every(box => box.left >= control.left && box.right <= control.right);
+              children.every(box => box.left >= control.left - 0.5 && box.right <= control.right + 0.5);
           })).toBe(true);
         }
         await page.setViewportSize({ width: 320, height: 900 });
-        await retry.focus(); await expect(retry).toBeFocused(); await page.keyboard.press("Enter");
-        await expect(group.locator("[aria-live]")).toHaveText(choice === 1 ? text.saved : text.downSaved);
+        await pressWhenReady(retry);
+        await expect(area.locator("[aria-live]")).toHaveText(choice === 1 ? text.saved : text.downSaved);
         await expect(action).toHaveAttribute("aria-pressed", "true");
         expect(attempts).toEqual([{ value: choice }, { value: choice }]);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -554,7 +555,9 @@ for (const locale of ["en", "ar"] as const) {
     } finally { await voter.close(); }
   });
 
-  test(`${locale}: independent vote totals, filled arrows and compact aligned composers`, async ({ context, browser }) => {
+  // Replaces "independent vote totals" (owner decision 2026-11-29): only the
+  // upvote count is shown; the downvote arrow shows the viewer's own state.
+  test(`${locale}: upvote count only, filled arrows and aligned actions and composers`, async ({ context, browser }) => {
     const { id, postId, commentId } = await setup(context, locale), voter = await browser.newContext({ baseURL: origin }), opposite = await browser.newContext({ baseURL: origin });
     const { id: replyId } = await post(context, `/api/communities/${id}/posts/${postId}/comments`, { requestId: randomUUID(), body: "Compact reply target", replyToId: commentId });
     const text = voteText[locale], replies = replyText[locale], comments = commentText[locale];
@@ -567,50 +570,54 @@ for (const locale of ["en", "ar"] as const) {
         }
       }
       const page = await voter.newPage(); await page.goto(`/${locale}/communities/${id}/posts/${postId}`);
-      await page.getByRole("button", { name: replies.show, exact: true }).click();
+      await pressWhenReady(page.getByRole("button", { name: replies.show, exact: true }));
       const postCard = page.locator(`#post-${postId}`), root = page.locator(`#comment-${commentId}`);
-      await root.getByRole("button", { name: replies.reply, exact: true }).focus(); await page.keyboard.press("Enter");
+      await pressWhenReady(root.getByRole("button", { name: replies.reply, exact: true }));
       for (const width of [320, 1280]) {
         await page.setViewportSize({ width, height: 900 });
         for (const target of [postCard, root, page.locator(`#comment-${replyId}`)]) {
-          const group = target.getByRole("group", { name: text.group });
+          const group = target.locator("[data-vote]").getByRole("group", { name: text.group });
           const up = group.getByRole("button", { name: text.add, exact: true }), down = group.getByRole("button", { name: text.down, exact: true });
-          await expect(group.locator(".vote-up-count")).toHaveText(`${text.upvotes}: ${(1).toLocaleString(locale)}`);
-          await expect(group.locator(".vote-down-count")).toHaveText(`${text.downvotes}: ${(1).toLocaleString(locale)}`);
-          await expect(up.locator("svg")).toHaveAttribute("fill", "currentColor"); await expect(down.locator("svg")).toHaveAttribute("fill", "none");
+          await expect(group.locator('[data-vote-count="up"]')).toHaveText(`${text.upvotes}: ${(1).toLocaleString(locale)}`);
+          await expect(group.locator("[data-vote-count]")).toHaveCount(1);
+          await expect(up.locator("svg path")).toHaveAttribute("fill", "currentColor"); await expect(down.locator("svg path")).toHaveAttribute("fill", "none");
           await expect(up).toHaveAccessibleDescription(`${text.upvotes}: ${(1).toLocaleString(locale)}`);
-          await expect(down).toHaveAccessibleDescription(`${text.downvotes}: ${(1).toLocaleString(locale)}`);
+          await expect(down).toHaveAccessibleDescription("");
+          for (const button of [up, down]) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(36);
         }
+        // The Replies action sits on the vote row, centered with the arrows, and names its count.
         const upBox = await postCard.getByRole("button", { name: text.add, exact: true }).boundingBox(), downBox = await postCard.getByRole("button", { name: text.down, exact: true }).boundingBox();
-        const link = postCard.getByRole("link", { name: comments.title, exact: true }), linkBox = await link.boundingBox();
-        expect(await link.innerText()).toBe(""); expect(linkBox!.width).toBe(36); expect(linkBox!.height).toBe(36);
+        const link = postCard.getByRole("link", { name: `${postText[locale].replies}: ${new Intl.NumberFormat(locale).format(2)}`, exact: true }), linkBox = await link.boundingBox();
+        expect(linkBox!.height).toBeGreaterThanOrEqual(36);
         for (const box of [upBox!, downBox!]) expect(Math.abs(box.y + box.height / 2 - linkBox!.y - linkBox!.height / 2)).toBeLessThan(1);
         for (const name of [comments.body, replies.body]) {
-          const body = page.getByRole("textbox", { name, exact: true }), composer = body.locator("../..");
-          await expect(body).toHaveAttribute("rows", "2"); const field = await body.boundingBox(), actions = await composer.locator(".composer-actions").boundingBox();
+          const body = page.getByRole("textbox", { name, exact: true }), form = body.locator(".."), footer = form.locator("> div").last();
+          await expect(body).toHaveAttribute("rows", "2"); const field = await body.boundingBox(), actions = await footer.boundingBox();
           expect(field!.height).toBeGreaterThanOrEqual(68); expect(field!.height).toBeLessThan(82);
           expect(Math.abs(field!.x - actions!.x)).toBeLessThan(1); expect(Math.abs(field!.width - actions!.width)).toBeLessThan(1);
-          expect((await composer.boundingBox())!.height).toBeLessThan(220);
+          expect((await form.boundingBox())!.height).toBeLessThan(220);
         }
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       }
-      const group = postCard.getByRole("group", { name: text.group }), down = group.getByRole("button", { name: text.down, exact: true });
-      await down.click(); await expect(group.locator(".vote-up-count")).toHaveText(`${text.upvotes}: ${(0).toLocaleString(locale)}`);
-      await expect(group.locator(".vote-down-count")).toHaveText(`${text.downvotes}: ${(2).toLocaleString(locale)}`); await expect(down.locator("svg")).toHaveAttribute("fill", "currentColor");
-      await down.click(); await expect(group.locator(".vote-down-count")).toHaveText(`${text.downvotes}: ${(1).toLocaleString(locale)}`);
-      await page.reload(); await expect(group.locator(".vote-up-count")).toHaveText(`${text.upvotes}: ${(0).toLocaleString(locale)}`);
-      await expect(group.locator(".vote-down-count")).toHaveText(`${text.downvotes}: ${(1).toLocaleString(locale)}`);
+      const area = postCard.locator("[data-vote]"), group = area.getByRole("group", { name: text.group }), down = group.getByRole("button", { name: text.down, exact: true });
+      await pressWhenReady(down); await expect(area).toContainText(text.downSaved);
+      await expect(group.locator('[data-vote-count="up"]')).toHaveText(`${text.upvotes}: ${(0).toLocaleString(locale)}`);
+      await expect(down.locator("svg path")).toHaveAttribute("fill", "currentColor"); await expect(down).toHaveAttribute("aria-pressed", "true");
+      await page.reload(); await expect(down).toHaveAttribute("aria-pressed", "true");
+      await pressWhenReady(down); await expect(area).toContainText(text.removed);
+      await page.reload(); await expect(group.locator('[data-vote-count="up"]')).toHaveText(`${text.upvotes}: ${(0).toLocaleString(locale)}`);
+      await expect(down).toHaveAttribute("aria-pressed", "false"); await expect(group.locator("[data-vote-count]")).toHaveCount(1);
     } finally { await voter.close(); await opposite.close(); }
   });
 
   test(`${locale}: comments entry point opens a usable eligible composer`, async ({ context, page }) => {
     const { id, postId } = await setup(context, locale); await page.setViewportSize({ width: 320, height: 900 });
     await page.goto(`/${locale}/communities/${id}`);
-    // The rebuilt community card links its title to the post; the replies action
-    // with its count (and its jump to #comments-heading) returns in Stage 3.
-    const card = page.locator(`#post-${postId}`), link = card.getByRole("heading").getByRole("link");
+    // The community card's Replies action (icon plus count) opens the post at its comments.
+    const card = page.locator(`#post-${postId}`), link = card.getByRole("link", { name: `${postText[locale].replies}: ${new Intl.NumberFormat(locale).format(1)}`, exact: true });
     await expect(link).toBeVisible(); await link.click();
-    await expect(page).toHaveURL(new RegExp(`/${locale}/communities/${id}/posts/${postId}$`));
+    await expect(page).toHaveURL(new RegExp(`/${locale}/communities/${id}/posts/${postId}#comments-heading$`));
+    await expect(page.locator("#comments-heading")).toBeFocused();
     await expect(page.getByRole("textbox", { name: commentText[locale].body, exact: true })).toBeEnabled();
     await expect(page.getByRole("button", { name: replyText[locale].reply, exact: true })).toBeVisible();
   });
@@ -646,12 +653,12 @@ for (const locale of ["en", "ar"] as const) {
         const group = page.locator(`#${target}`).getByRole("group", { name: text.group });
         const up = group.getByRole("button", { name: text.add, exact: true }), down = group.getByRole("button", { name: text.down, exact: true });
         for (const [button, value] of [[down, -1], [up, 1], [down, -1], [down, 0], [up, 1], [up, 0]] as const) {
-          await button.focus(); await page.keyboard.press("Enter");
-          await expect(group.locator(".vote-up-count")).toHaveText(`${text.upvotes}: ${(value === 1 ? 1 : 0).toLocaleString(locale)}`);
-          await expect(group.locator(".vote-down-count")).toHaveText(`${text.downvotes}: ${(value === -1 ? 1 : 0).toLocaleString(locale)}`);
+          await pressWhenReady(button);
+          await expect(group.locator('[data-vote-count="up"]')).toHaveText(`${text.upvotes}: ${(value === 1 ? 1 : 0).toLocaleString(locale)}`);
+          await expect(group.locator("[data-vote-count]")).toHaveCount(1);
           await expect(up).toHaveAttribute("aria-pressed", String(value === 1)); await expect(down).toHaveAttribute("aria-pressed", String(value === -1));
         }
-        for (const button of [up, down]) { const box = await button.boundingBox(); expect(box!.width).toBeGreaterThanOrEqual(36); expect(box!.height).toBe(36); }
+        for (const button of [up, down]) { const box = await button.boundingBox(); expect(box!.width).toBeGreaterThanOrEqual(36); expect(box!.height).toBeGreaterThanOrEqual(36); }
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       const response = await context.request.get("/api/notifications"), inbox = await response.json() as { items: { id: string; kind: string }[] };

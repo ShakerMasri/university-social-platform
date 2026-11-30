@@ -1,0 +1,24 @@
+.page {
+  display: grid;
+  gap: var(--space-4);
+  min-inline-size: 0;
+}
+.back {
+  font-size: var(--text-md);
+}
+.comments {
+  display: grid;
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+.heading {
+  font-size: var(--text-heading);
+  font-weight: var(--weight-semibold);
+}
+.heading:focus {
+  outline: none;
+}
+.heading:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-accent);
+  outline-offset: var(--focus-ring-offset);
+}

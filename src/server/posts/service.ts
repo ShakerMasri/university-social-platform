@@ -10,9 +10,21 @@ import { notifyContent } from "../notifications/delivery.ts";
 
 const projection = { id: true, authorId: true, communityId: true, type: true, title: true, body: true, resourceUrl: true,
   createdAt: true, author: { select: { profile: { select: { displayName: true } } } } } as const;
-function publicPost(row: Prisma.PostGetPayload<{ select: typeof projection }>, vote: VoteSummary) {
+function publicPost(row: Prisma.PostGetPayload<{ select: typeof projection }>, vote: VoteSummary, commentCount: number) {
   return { id: row.id, communityId: row.communityId, type: row.type, title: row.title, body: row.body,
-    resourceUrl: row.resourceUrl, createdAt: row.createdAt, authorName: row.author?.profile?.displayName ?? null, vote };
+    resourceUrl: row.resourceUrl, createdAt: row.createdAt, authorName: row.author?.profile?.displayName ?? null, vote, commentCount };
+}
+
+// The Replies count on a post card: every comment on the post, replies
+// included. Call only with already-authorized, page-bounded posts inside the
+// same transaction. Whoever may read a post may read all of its comments
+// (listComments uses the same post access), so nothing hidden is counted, and
+// the count is bound to these post ids, never other posts. One query per page.
+export async function postCommentCounts(tx: Prisma.TransactionClient, postIds: string[]) {
+  const counts = new Map<string, number>();
+  if (!postIds.length) return counts;
+  for (const row of await tx.comment.groupBy({ by: ["postId"], where: { postId: { in: postIds } }, _count: { _all: true } })) counts.set(row.postId, row._count._all);
+  return counts;
 }
 
 // Shared only by server-authorized post readers; never an access boundary itself.
@@ -44,7 +56,8 @@ export function listPosts(db: PrismaClient, token: unknown, value: unknown, curs
       { createdAt: { lt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { lt: anchor.id } },
     ] } : {}) }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: postPageSize + 1, select: projection });
     const visible = rows.slice(0, postPageSize), votes = await voteSummaries(tx, "post", visible, userId, membership);
-    const items = visible.map(row => publicPost(row, votes.get(row.id)!));
+    const comments = await postCommentCounts(tx, visible.map(row => row.id));
+    const items = visible.map(row => publicPost(row, votes.get(row.id)!, comments.get(row.id) ?? 0));
     // The database clock at the start of this read, the clock post times use:
     // a visit saved with it never hides a post this list could not show (plan C4).
     const [{ now }] = await tx.$queryRaw<{ now: Date }[]>`SELECT now() AS now`;
@@ -58,6 +71,7 @@ export function readPost(db: PrismaClient, token: unknown, value: unknown, postV
   return withCommunityPostAccess(db, token, value, false, async (tx, community, userId, member) => {
     const post = await tx.post.findFirst({ where: { id, communityId: community.id }, select: projection });
     if (!post) throw new CommunityError(404);
-    return publicPost(post, (await voteSummaries(tx, "post", [post], userId, member)).get(post.id)!);
+    const comments = await postCommentCounts(tx, [post.id]);
+    return publicPost(post, (await voteSummaries(tx, "post", [post], userId, member)).get(post.id)!, comments.get(post.id) ?? 0);
   });
 }

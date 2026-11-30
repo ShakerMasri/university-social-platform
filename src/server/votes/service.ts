@@ -11,27 +11,22 @@ type VoteTarget = { id: string; authorId: string | null };
 // Call only with the already-authorized, page-bounded targets inside the same
 // community transaction. Two queries per page, never one query per target or a
 // voter list. The existing community lock keeps counts/own state consistent.
+// Only upvotes are totalled: downvote totals never leave the server (see
+// VoteSummary). Downvote rows stay stored for ranking and switching.
 export async function voteSummaries(tx: Prisma.TransactionClient, kind: TargetKind, targets: VoteTarget[], userId: string, member: boolean) {
   const result = new Map<string, VoteSummary>();
   if (!targets.length) return result;
   const ids = targets.map(target => target.id);
-  const counts = new Map<string, { upvotes: number; downvotes: number }>(), own = new Map<string, VoteValue>();
-  function count(id: string, value: number, total: number) {
-    const summary = counts.get(id) ?? { upvotes: 0, downvotes: 0 };
-    if (value === 1) summary.upvotes = total;
-    else if (value === -1) summary.downvotes = total;
-    counts.set(id, summary);
-  }
+  const upvotes = new Map<string, number>(), own = new Map<string, VoteValue>();
   if (kind === "post") {
-    for (const row of await tx.postVote.groupBy({ by: ["postId", "value"], where: { postId: { in: ids }, value: { in: [-1, 1] } }, _count: { _all: true } })) count(row.postId, row.value, row._count._all);
+    for (const row of await tx.postVote.groupBy({ by: ["postId"], where: { postId: { in: ids }, value: 1 }, _count: { _all: true } })) upvotes.set(row.postId, row._count._all);
     for (const row of await tx.postVote.findMany({ where: { postId: { in: ids }, userId }, select: { postId: true, value: true } })) own.set(row.postId, row.value as VoteValue);
   } else {
-    for (const row of await tx.commentVote.groupBy({ by: ["commentId", "value"], where: { commentId: { in: ids }, value: { in: [-1, 1] } }, _count: { _all: true } })) count(row.commentId, row.value, row._count._all);
+    for (const row of await tx.commentVote.groupBy({ by: ["commentId"], where: { commentId: { in: ids }, value: 1 }, _count: { _all: true } })) upvotes.set(row.commentId, row._count._all);
     for (const row of await tx.commentVote.findMany({ where: { commentId: { in: ids }, userId }, select: { commentId: true, value: true } })) own.set(row.commentId, row.value as VoteValue);
   }
   for (const target of targets) {
-    const totals = counts.get(target.id) ?? { upvotes: 0, downvotes: 0 };
-    result.set(target.id, { ...totals, score: totals.upvotes - totals.downvotes, value: own.get(target.id) ?? 0, canVote: member && target.authorId !== userId });
+    result.set(target.id, { upvotes: upvotes.get(target.id) ?? 0, value: own.get(target.id) ?? 0, canVote: member && target.authorId !== userId });
   }
   return result;
 }

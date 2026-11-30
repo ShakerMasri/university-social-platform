@@ -3,7 +3,7 @@ import type { Prisma, PrismaClient } from "../../generated/prisma/client.ts";
 import { authorized, CommunityError, reserveAttempt } from "../communities/service.ts";
 import { validInput } from "../communities/http.ts";
 import { feedMemberships } from "./memberships.ts";
-import { postProjection, projectPost } from "../posts/service.ts";
+import { postCommentCounts, postProjection, projectPost } from "../posts/service.ts";
 import { voteSummaries } from "../votes/service.ts";
 import { feedCursor, feedInput, feedPageSize, feedViewer, verifyFeedCursor } from "./policy.ts";
 
@@ -39,7 +39,8 @@ export async function listFeed(db: PrismaClient, token: unknown, parameters: URL
       select: { ...postProjection, community: { select: { name: true } } } }) : [];
     if (rows.length !== candidates.length) throw new CommunityError(409);
     const visible = rows.slice(0, feedPageSize), votes = await voteSummaries(tx, "post", visible, userId, true);
-    const items = visible.map(row => ({ ...projectPost(row, votes.get(row.id)!), communityName: row.community.name }));
+    const comments = await postCommentCounts(tx, visible.map(row => row.id));
+    const items = visible.map(row => ({ ...projectPost(row, votes.get(row.id)!, comments.get(row.id) ?? 0), communityName: row.community.name }));
     const last = visible.at(-1);
     return { items, next: rows.length > feedPageSize && last ? feedCursor(last.id, last.createdAt, userId, current.scope, key) : null,
       viewer: feedViewer(userId, key) };

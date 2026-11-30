@@ -1,0 +1,24 @@
+.vote {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+.message {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+}
+/* The live region stays in the accessibility tree while empty, so the first
+   message ("Upvote saved.", "Vote not confirmed…") is announced reliably;
+   it is only hidden visually until it has text. Never display: none. */
+.message:empty {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

@@ -1,6 +1,6 @@
 # UI rebuild — "Clear Campus"
 
-Status: Stage 0 done (2026-11-26); Stage 1 done (2026-11-27, `1cd7eb2`); header count fixes done (2026-11-28, `370567f`); Stage 2 part (c) done (2026-11-28, `2653bc6`, follow-up `30968b7`, pushed), follow-up review P3s, source check and build step done (2026-11-28, session 6, `45cd9fb`, pushed); part (b) done (2026-11-29, session 7, `4361a85` and `fbd5bda`, pushed); part (a) done 2026-11-29 (session 8, `8c515de`, pushed; three reviews, last 0 P1/0 P2/3 P3); part (a) privacy fix done 2026-11-29 (session 9, `77ed57b` and test fix `b85ed9b`, pushed; review 0 P1/0 P2/3 P3, P3-1 fixed); next: the minimatch audit fix on its own branch (own session), then Stage 2's "Done when" check · Branch: feat/ui-redesign · Milestone: UI rebuild (after M5-04 closure)
+Status: Stage 0 done (2026-11-26); Stage 1 done (2026-11-27, `1cd7eb2`); header count fixes done (2026-11-28, `370567f`); Stage 2 part (c) done (2026-11-28, `2653bc6`, follow-up `30968b7`, pushed), follow-up review P3s, source check and build step done (2026-11-28, session 6, `45cd9fb`, pushed); part (b) done (2026-11-29, session 7, `4361a85` and `fbd5bda`, pushed); part (a) done 2026-11-29 (session 8, `8c515de`, pushed; three reviews, last 0 P1/0 P2/3 P3); part (a) privacy fix done 2026-11-29 (session 9, `77ed57b` and test fix `b85ed9b`, pushed; review 0 P1/0 P2/3 P3, P3-1 fixed); minimatch fix merged and Stage 2 "Done when" check done (2026-11-29, `1f4cdda`, pushed): **Stage 2 done**; Stage 3 part (a) done (2026-11-30, pushed; review 0 P1/1 P2/6 P3, fixed; re-review 0 P1/0 P2/4 P3); next: Stage 3 part (b), Share · Branch: feat/ui-redesign · Milestone: UI rebuild (after M5-04 closure)
 
 ## Goal
 
@@ -221,7 +221,7 @@ Implementation priority if time runs short: **unified search > share > save > me
   - Removing one's own saved row is always allowed. It reveals nothing.
   - The list and the toggle state recheck read access on every read; inaccessible posts are hidden (decision 11).
 - **Data:**
-  - New table `SavedPost(userId, postId, createdAt)`, primary key `(userId, postId)`, index `(userId, createdAt, postId)`, foreign keys with `Restrict`, as elsewhere.
+  - New table `SavedPost(userId, postId, createdAt)`, primary key `(userId, postId)`, index `(userId, createdAt, postId)`, foreign keys: `Cascade` on the user (owner, 2026-11-29: deleted with the user); the post side is confirmed with the part (c) plan.
   - One new migration, additive only.
   - Desired-state `PUT /api/communities/[id]/posts/[postId]/save` with body `{ "saved": true|false }`. It is idempotent, has its own 30/15-minute budget and a 1 KiB cap, and the parent IDs are rechecked as in votes.
   - `GET /api/saved?after=` uses a signed cursor.
@@ -512,16 +512,31 @@ Each stage is one checkpoint: review, then commit on `feat/ui-redesign`. Main is
   - `db:review` for the migration.
 - Done when: AC 1, 4 and 5 hold for these pages, and the feed revalidation cases still pass.
 
-### Stage 3 — Posts, comments, replies, votes (+ save, share)
-- Steps:
-  - Post page and post card in their final form.
-  - Comments and replies with the icon-plus-count Replies action.
-  - Vote control (up/down counts, `aria-pressed`). **Ask the owner first:** they are leaning towards changing the 2026-11-03 vote display. Proposed: show only the upvote count publicly; keep the downvote button with its pressed state; keep downvotes in ranking; possibly add a "Disputed" label on replies with many downvotes relative to upvotes (propose the rule before building it). Reason: avoid discouraging students from asking questions. Display-only change; the server already counts both. Confirm before building the vote control, and consider asking usability-test participants which version they prefer.
-  - The same denied state on post pages (see Stage 2).
-  - Share (C2).
-  - `SavedPost` migration, APIs and `/saved` (C3).
-- Checks to run: `db:test` plus the save tests; rewritten `comments`, `discussion-actions`, `votes` and `replies-notifications` suites; the C2 and C3 tests.
-- Done when: all existing discussion security cases pass in the new UI.
+### Stage 3 — Posts, comments, replies, votes (+ share, save)
+- **Owner decisions (2026-11-29):**
+  - **Split:** three parts, each with its own review and commit, in this order: (a) post page, comments, replies and votes; (b) Share (C2); (c) Save (C3). Share comes before Save (priority list) and needs no migration.
+  - **Vote display (replaces the 2026-11-03 "separate vote totals" decision in the brief):** posts and comments show only the upvote count. The downvote button stays, with its pressed state. Downvotes stay stored and counted on the server and remain available to ranking. The client never receives other users' downvote count or anything it can be derived from (the net `score`), not in API responses and not in the page data. A user still sees their own vote (up, down or none). Reason: avoid discouraging students from asking questions.
+  - **"Disputed" label: open idea, not planned.** A label on replies with many downvotes relative to upvotes. Revisit after usability feedback; propose the rule to the owner before building anything.
+  - **Kept in every part:** private community content is never shown to non-members; actions on a post the user lost access to are refused and the page clears; old post, notification (`?notification=`) and archive (`?comment=`) URLs and `?after=` keep working; a private post's shared link shows the plain "no access" page. New browser tests use `pressWhenReady`/`focusWhenReady` for hydration-gated controls.
+  - **Deletion:** no post or comment deletion exists or is planned in Stage 3. If it comes up, the "N new" count must exclude deleted posts in the same change.
+- **Checked before planning (2026-11-29):** no feed, list or comment order uses votes today (all are newest or oldest first), so "keep downvotes in ranking" means the data stays, not a code path. Today `voteSummaries` sends `upvotes`, `downvotes` and `score` in every post and comment projection (feed, For you, community posts, post page, comments, replies) and in both vote routes' responses; the client parser requires all three.
+- **Part (a) plan — post page, comments, replies, votes (approved 2026-11-29):**
+  - **Vote payload (server change, approved by the vote display decision):** the public vote summary becomes `{ upvotes, value, canVote }`. `voteSummaries` counts only +1 rows; `downvotes` and `score` are removed from every projection, both vote routes and the client parser (which rejects a payload that still carries them). Voting rules are unchanged: one vote per user and target, switching, clearing, no self-votes, desired-state retries, first-upvote notifications, budgets, CSRF and parent rechecks.
+  - **Vote control:** upvote button with its count, downvote button with no count, both with `aria-pressed` and stable EN/AR accessible names; the count is the upvote button's description ("3 upvotes"). Same control on post cards, the post page, comments and replies. Failure, 429 and retry behavior unchanged.
+  - **Replies count on post cards:** the post card's Replies action shows icon plus count, the number of comments on the post including replies (owner, 2026-11-29), counted with the same access rules as the visible comment list: anything the viewer cannot see is not counted. One batched count query per page, inside the same authorized transaction as the page, never per post. Added to the feed, For you, community posts and the post page.
+  - **Post page (`/communities/[id]/posts/[postId]`):** final layout with the tokens: back link to the community, the post in full (initials avatar, author, community, time, type badge, title, body with line breaks kept, resource link), the action row (votes, Replies count jumping to the comments), then the comments section. Page metadata stays generic (no title or body in `<title>`). Existing query rules kept: `after`, `notification` and `comment`, one at a time, unknown keys give the 404 page; the access rechecks after notification and archive targets stay exactly as they are.
+  - **Denied:** private and not a member, pending, removed, or not found all show the plain `AccessDenied` state (no community summary, no join button), so existence is not revealed. Malformed IDs give the 404 page; signed-out visitors go to sign-in (both unchanged). Load failures show a localized error with Try again (not the action-failure text; see Stage 8 P3-2).
+  - **Comments and replies:** comment cards rebuilt with the tokens (avatar, author, time, body, "Replying to" line, votes, Reply). Replies stay flat under their root with the existing show/hide action with count. The comment and reply composers, drafts, retry keys, lost-response handling, access denial clearing, pagination, deep-link focus (`DiscussionFocus`) and the "blocked commenting" join and profile steps keep their behavior; only the rendering changes.
+  - **Cleanup:** the old `post-card.tsx` is deleted; the `legacy-pages.css` rows marked "Stage 3" (`.visually-hidden`, `.comment-replies`, the discussion controls) are removed.
+  - **Tests:**
+    - First, a security case inventory of `comments`, `discussion-actions`, `votes`, `posts` (post page parts) and the reply parts of `replies-notifications`, as done for Stage 1; every case is kept or rewritten, none dropped. The inbox parts of `replies-notifications` are rewritten in Stage 6; in part (a) they only get selector updates where the post page changed.
+    - Database: the existing opposing-votes case is rewritten to read downvotes from the table and assert that no projection or vote response contains `downvotes` or `score`; replies count matches across pages and excludes other posts.
+    - Unit: the vote parser rejects payloads with `downvotes` or `score`; post page states (denied, error, query rules) in EN and AR, following `page-states.test.ts`.
+    - Browser: a test that reads the post page's HTML and Next.js page data as a non-author after another user's downvote and finds no downvote total; upvote-only display, pressed states and keyboard voting on posts, comments and replies in EN and AR; the plain "no access" page for a private post link as a non-member and after removal; 320px and 400% zoom for the post page.
+  - **Checks:** lint, typecheck, unit tests; `db:test`; the rewritten suites; `test:e2e:feed` and the controlled-clock feed component suite (the post card and vote control are feed imports); `test:e2e:zoom`; `test:e2e:identity`; `size:client-js` against the baseline.
+- **Part (b) plan — Share (outline; detailed before it starts):** C2 as written. Share on post cards and the post page, a small menu with Copy link and, where available, "Share via…". The link is the canonical post URL in the current locale with no query, built from the browser's origin; Web Share gets only the URL. If the clipboard is refused, the link is shown selected in a read-only field. No server or data change.
+- **Part (c) plan — Save (outline; detailed before it starts):** C3 as written, plus the owner's rules: saved posts are private to their owner, deleted with the user (`onDelete: Cascade` on the user, like `CommunityVisit`), and hidden while access is lost, returning if it comes back (decision 11). `db:review` for the migration before applying it. Navigation entry for `/saved` and the post's foreign key rule: owner to confirm.
+- Done when: all existing discussion security cases pass in the new UI, the C2 and C3 tests pass, and no response or page data carries another user's downvote count.
 
 ### Stage 4 — People and profiles
 - Steps:
@@ -536,6 +551,7 @@ Each stage is one checkpoint: review, then commit on `feat/ui-redesign`. Main is
   - Two-pane inbox and thread on desktop, one pane on mobile.
   - Request accept/reject, block and retry states; the existing history window behavior.
   - Read-marker migration, the read API, the unread count, the nav and mobile badge, and inbox markers (C6).
+  - Message times switch to the display time zone setting (`NEXT_PUBLIC_DISPLAY_TIME_ZONE`, `src/ui/display-time.ts`; owner, 2026-11-30) instead of UTC with a label.
 - Checks to run: `db:review` for the migration; `db:test` plus the C6 database tests; `test:e2e:messaging`; rewritten `messaging` suite; restart case; the C6 browser tests.
 - Done when: every existing participant, block and retry case passes, and the C6 criteria hold.
 
@@ -543,6 +559,7 @@ Each stage is one checkpoint: review, then commit on `feat/ui-redesign`. Main is
 - Steps:
   - Final Posts tab: cross-year results, community/type filters, excerpt labels, opening rechecks.
   - Notifications list and header preview; mark all read.
+  - Notification times (the list uses UTC; the header preview uses the browser's zone) and search result dates (UTC, re-review P3-C) switch to the display time zone setting, as posts and comments did in Stage 3.
 - Checks to run: rewritten `archive` and `replies-notifications` suites.
 - Done when: the archive access rechecks and notification recipient rechecks still pass.
 
@@ -565,6 +582,8 @@ Each stage is one checkpoint: review, then commit on `feat/ui-redesign`. Main is
     - P3-1: on Communities, the "Your communities couldn't be loaded" state has no Try again link (Discover's error state has one; reloading the page works).
     - P3-2: page-load failures on Communities and on a community page reuse the action-failure text ("Could not complete this action. Try again. Your access may have changed.") instead of a page-load message.
     - P3-3: the create page's "session could not be checked" state labels its retry link with the page title ("Create a community") instead of "Try again".
+    - P3-6 (Stage 3 part (a) re-review P3-B, 2026-11-30): check whether `DiscussionFocus`'s click listener for a repeated Replies link is needed (Chromium may already focus the fragment target); remove it or record which browsers need it. Also check Back/Forward after using the post page's Replies link, and whether `<time>` elements need protection against engine date-format differences (Safari, Firefox) beyond Chromium.
+    - P3-5 (Stage 3 part (a), 2026-11-30): `identity-forms.tsx` focuses `#identity-feedback` in the next animation frame while `identity.module.css` hides it when empty (`display: none`); if the frame runs before React renders the text, focus is silently lost. Same cause as the comment status bug fixed in part (a). Fix: keep it displayed while empty, or focus in an effect after render.
     - P3-4: the browser specs of later stages (comments, discussion-actions, identity, locales, messaging, people, posts, replies-notifications, ui-components, ui-layout, ui-zoom, votes) still focus and press hydration-gated controls without `pressWhenReady` (`tests/e2e/keyboard-ready.ts`) at some call sites. Convert them when each stage rewrites its suite (Stages 3–6), or here. Known example (review P3-3, 2026-11-29): `replies-notifications.spec.ts` presses the notification preference checkboxes and Save right after loading the profile page, while `preferences-form.tsx` keeps them disabled until hydration; left for its Stage 6 rewrite (owner).
   - Small usability test with real participants. Record methods and results; never invent them.
 - Checks to run: the full CI gate plus all `test:e2e:*` suites.
@@ -576,13 +595,13 @@ Stage 1 deleted the harness CSS (`globals.css`). The owner approved keeping [leg
 
 | Rule | Why it is needed now | Last users | Remove in |
 | --- | --- | --- | --- |
-| `.visually-hidden` | Screen-reader-only text | vote control (communities forms removed in Stage 2 part (b)) | Stage 3 |
+| ~~`.visually-hidden`~~ | — | none since the vote control rebuild | Removed in Stage 3 part (a) |
 | `.community-description` (pre-wrap) | Keeps the line breaks people typed | post page card, comments, message thread | Stage 5 |
 | `.message-scroll` | The message history is a scroll region | message thread | Stage 5 |
 | Form controls `max-inline-size: 100%` in `#main-content` | Reflow at 320px and 400% zoom | comment forms, message composer, notification preferences | Stage 5 |
 | `.community-list` (no bullets) | List reading | comments, messages, notifications | Stage 6 |
-| `.comment-replies` | Replies stay visibly nested | comment thread | Stage 3 |
-| Discussion controls: `.content-actions`, `.vote-control`, `.action-icon`, `.text-action`, `.comment-action`, `.comment-composer`, `.composer-actions` | 36px targets (WCAG 2.5.8) and the compact composers approved 2026-11-03 | post card, comment card and form, vote control | Stage 3 |
+| ~~`.comment-replies`~~ | — | none since the comment thread rebuild | Removed in Stage 3 part (a) |
+| ~~Discussion controls: `.content-actions`, `.vote-control`, `.action-icon`, `.text-action`, `.comment-action`, `.comment-composer`, `.composer-actions`~~ | — | none since the post page rebuild | Removed in Stage 3 part (a) |
 | ~~`.archive-excerpt`~~ | — | none since `/search` | Removed in Stage 1 |
 
 ## Verification plan
@@ -656,6 +675,135 @@ On sign-in and verify, +9.0 KiB is the theme and language switches, plus the new
 ## Progress log
 
 Newest first; filled by /handoff and /review-checkpoint.
+
+### 2026-11-29 — Stage 3 part (a) security case inventory (before rewriting specs)
+
+Each security case in the suites part (a) touches, and where it goes. **Keep** = API-level, moves over unchanged (vote responses take the new `{ ok, upvotes, value, canVote }` shape). **Rewrite** = drives the post page; the same assertions are rewritten against the new page. **Stage 6** = inbox side, rewritten with the notifications page. A case is crossed off only when its new test passes. New tests use `pressWhenReady`/`focusWhenReady`.
+
+**`comments.spec.ts`**
+| # | Case | Plan |
+| --- | --- | --- |
+| C1 | An in-flight comments page cannot fill a different post after client navigation; the old post's comments never appear | Rewrite |
+| C2 | Scrolling rechecks private access after removal: loaded comments and the just-published one cleared, composer gone, private text absent (the community-posts half was rewritten in Stage 2) | Rewrite |
+| C3 | Private comments API: signed-out 401; non-member, pending and forged `X-User-Id`/`X-Role` 404; approved member 201; `private, no-store`; listing keys exactly `authorName, body, createdAt, id, replyCount, replyToId, replyToName, rootId, vote`; forged body fields 400; missing or foreign Origin 403; decoy parent 404; after removal the next page and writes 404; the post page in EN/AR has no private comment text and no comments section | Keep the API part; rewrite the page part (plain "no access") |
+| C4 | Public community: reading survives removal; a profileless member gets 403 and the AR "add your name" note with no Publish; a removed member cannot publish; body bounds; bad cursors 400; `PATCH`/`DELETE` 405 | Keep the API part; rewrite the page part |
+| C5 | Concurrent retries resolve once; a changed payload gets 409; the comment budget is separate from posting | Keep |
+| C6 | Malformed Unicode is rejected without using a submission key or an attempt | Keep |
+| C7 | Comment pagination keeps a stable order and rejects another post's cursor | Rewrite |
+
+**`votes.spec.ts`**
+| # | Case | Plan |
+| --- | --- | --- |
+| V1 | Non-member and self-votes 403; forged headers 403; bad inputs (including a `score` field and oversized bodies) 400; foreign Origin 403; concurrent duplicate votes both 200 with `private, no-store` and the same result; a comment under another post 404; the durable 30/15-minute limit 429, shown in the UI with Retry and the pressed state kept | Keep the API part (new payload); rewrite the UI part |
+| V2 | Post and comment: voting after private removal clears the content, shows an alert and no vote group | Rewrite (plain "no access") |
+| V3 | A late vote confirmation cannot change another post after client navigation | Rewrite (asserts the upvote count only, and no downvote count) |
+| V4 | Profileless members toggle persisted votes by keyboard on all four types; an ambiguous add or removal keeps its desired state for a safe retry | Rewrite |
+
+**`posts.spec.ts`** (post page parts; the community page parts were rewritten in Stage 2)
+| # | Case | Plan |
+| --- | --- | --- |
+| P1 | Private direct links: signed-out 401; non-member and pending 404; member read `private, no-store` without `authorId`, `submissionKey` or `email`; forged announcement authority 403; forged fields 400; decoy parent 404; missing or foreign Origin 403; `javascript:` resource 400; after removal 404, and the post page in EN/AR shows "no access" with neither title nor body in the HTML | Keep the API part; rewrite the page part |
+| P2 | Stored markup is inert on the post page (no `img`, `svg` or `script`, no dialog); resource links are never fetched; `rel="noopener noreferrer"` | Rewrite |
+| P3 | Keyboard creation of the four types, resource links, language switching on the post page, narrow layout | Rewrite the post page part |
+| P4 | Public reads do not grant publishing; concurrent replay creates once; rejected announcements use the budget; scoped community cursors | Keep (page parts done in Stage 2) |
+
+**`discussion-actions.spec.ts`**
+| # | Case | Plan |
+| --- | --- | --- |
+| D1 | 401/403 on the first or a later replies load blocks a stale Reply until a fresh authorized snapshot | Rewrite |
+| D2 | Paginated denial after private removal clears every composer, the local publication and hidden drafts before a held publication (headers or body) returns; a retry under stale page data reopens nothing; the write is stored once with one notification; no horizontal scroll at 320px (EN/AR) | Rewrite |
+| D3 | A transient network or 503 failure during replies paging keeps drafts and the ambiguous retry (same request) | Rewrite |
+| D4 | Access denial cancels a publication held during headers or body; the confirmed write remains and a re-approved member can read it | Rewrite |
+| D5 | Chronological paging keeps a recent root's draft, in-flight or ambiguous reply | Rewrite |
+| D6 | An invalid notification destination focuses the failure and allows a safe retry; a delayed notification open or mark-all cannot override a later page or its focus | Rewrite the post page side; inbox side Stage 6 |
+| D7 | Reply drafts and retry keys stay with their addressee; a late confirmation cannot clear or focus another target's draft | Rewrite |
+| D8 | Vote failure feedback reflows; keyboard retry keeps the choice | Rewrite |
+| D9 | "Independent vote totals" (1 up and 1 down shown) | **Replaced** by the upvote-only display: 1 upvote shown, no downvote count in the page, its HTML or its data; the voter's own pressed state still shown |
+| D10 | Keyboard vote cycle on post, comment and reply; 36px targets; three first-upvote notifications open the right target with focus | Rewrite (upvote count only) |
+| D11 | Comments entry point opens an eligible composer; roots with no replies have no Show action; blocked commenting shows the join and profile steps | Rewrite |
+
+**`replies-notifications.spec.ts`** (reply parts)
+| # | Case | Plan |
+| --- | --- | --- |
+| R1 | A denied reply read after private removal clears the local publication, the composer and the thread | Rewrite |
+| R2 | Reply routes: a reply to another post's comment 404; foreign Origin 403; reads and writes 404 after private removal; preferences cannot target another user | Keep |
+| R3 | Replies to replies stay flat with addressees and survive lost responses; a failed reply read keeps the confirmed publication and the next draft; reply load failures retry by keyboard | Rewrite |
+| R4 | Inbox: deep reply by keyboard, read state, mark all; after leaving, the `?notification=` link shows none of the post and rejoining restores old unread items; superseded inbox responses; inbox paging drops revoked communities | Stage 6 (selector updates only if the post page changes them; every assertion kept) |
+
+**Other suites with post page assertions**
+| # | Case | Plan |
+| --- | --- | --- |
+| X1 | `communities.spec.ts`: an outsider's or requester's post URL and `?notification=` URL show "no access" with no community name, description, post title or body, no summary and no Request button | Update to the new denied heading; assertions kept |
+| X2 | `search.spec.ts`: a `?comment=` link after removal, and a comment id from another post, show "no access" | Update to the new denied heading; assertions kept |
+| X3 | `shell.spec.ts`, `feed.spec.ts`: `?notification=` destinations | URLs unchanged; selector updates only if needed |
+
+**Database tests**
+| # | Case | Plan |
+| --- | --- | --- |
+| B1 | `votes.test.ts`: summaries and vote results become `{ upvotes, value, canVote }`, and the keys check lists exactly those; the opposing, neutral and switching case reads downvote totals from the `PostVote`/`CommentVote` rows directly | Rewrite the assertions; every case kept |
+| B2 | `feed.test.ts`, `replies-notifications.test.ts`: vote summary shape | Update the shape |
+
+**New in part (a)**
+| # | Case |
+| --- | --- |
+| N1 | As a non-author, after another user's downvote: no API response, post page HTML or Next.js page data contains a downvote total or `score` (post, comment, reply, Home feed, For you, community posts) |
+| N2 | The Replies count includes replies, matches the visible comments, and counts nothing from other posts or anything the viewer cannot see |
+| N3 | A private post's shared link, opened by a verified non-member, shows the plain "no access" page with no community summary or Request button (EN/AR) |
+
+### 2026-11-29 — Session 11 — Stage 3 plan
+- **State:** done · branch `feat/ui-redesign`, committed and pushed with this entry (on top of `1f4cdda`)
+- **Owner's answers (2026-11-29):** split (a) post page, comments, replies and votes, (b) Share, (c) Save; upvote count only on posts and comments, downvote button kept with its pressed state, downvotes kept for ranking, and no other user's downvote count in any client data (replaces the 2026-11-03 display); "Disputed" label recorded as an open idea; every part keeps the listed security cases; `pressWhenReady` in new browser tests; deletion and "N new" handled together if it comes up. Recorded under Stage 3.
+- **Found while planning:** the net `score` is sent with every vote summary and gives away the downvote count (`upvotes - score`), so it is removed too. Nothing ranks by votes today.
+- **Owner's approval (2026-11-29):** part (a) approved; the Replies count includes replies, with the comment list's access rules; removing `score` from the vote routes is part of the upvote-only decision. Condition: first search the codebase, including the For you feed and the evidence retrieval, for any reader of `score` or downvote counts, and report before removing them.
+- **Search result (`grep` over `src`, `tools`, `prisma` and `tests`, 2026-11-29): no reader outside the display.** `score`/`downvotes` are produced only by `voteSummaries` and read only by the vote control, the client parser (`voteSummary`) and tests (`policy.test.ts`, `feed/data.test.ts`, database `votes`/`feed`/`replies-notifications`, browser `votes`/`discussion-actions`). For you and the Home feed pass the summary through unchanged and order by time. The evidence retrieval (`src/server/evidence`) and its evaluation never read votes; the `score` there is lexical relevance (`tools/database/evidence-ranking-experiment.ts`), and `evidence-ranking-revision.ts` states it uses no vote scores. Notifications read only the first-upvote transition. Database grants and migrations are unaffected.
+- **Checks:** `npm run lint`, `npm run typecheck` → passed; `npm test` → 623 passed, 1 skipped (baseline before any change).
+- **Part (a) progress (same session, uncommitted):**
+  - Security case inventory written (entry above).
+  - Vote payload: `voteSummaries` totals only upvotes; `VoteSummary` is `{ upvotes, value, canVote }` in every projection and both vote routes; the client parser rejects any other field (`downvotes`, `score`).
+  - Replies count: `postCommentCounts` (one batched query per page) adds `commentCount` to the post page, community posts, Home feed and For you; the client parser validates it.
+  - UI: the shared vote pill shows the upvote count only (downvote arrow keeps its pressed state); the app vote control is rebuilt on it. Post cards show the Replies link with its count. The post page is rebuilt (`PostDetail`, tokens only), with the plain "no access" state for 403/404 (no summary, no join button, no back link) and a page-load error with Try again that keeps the query. Comment cards, threads, composers and the join/profile note are rebuilt with tokens; their state and access logic is unchanged. The old `post-card.tsx` and the three Stage 3 rows of `legacy-pages.css` are removed. `ui-direction.md`'s vote section updated to the new decision.
+  - Tests: unit `votes/policy.test.ts` (rejects downvote totals and score), new post page `page-states.test.ts` (18, EN/AR); database `votes.test.ts` (shape; downvotes checked in the vote rows), `posts.test.ts` (new Replies count case), `feed.test.ts` (one batched comment query), `replies-notifications.test.ts` (shape).
+  - Shown to fail (post page states): 403 not treated as denied → both 403 tests fail; retry link dropping the query → the failure test fails; failure report removed → same test fails; post rendered after a comments failure → the comments-failure and the notification-recheck tests fail. File restored after each.
+- **Checks (after the last change):** `npm run lint` → passed; `npx tsc --noEmit` → passes for application code, fails only in `tests/e2e/votes.spec.ts` and `tests/e2e/discussion-actions.spec.ts` (they still read the removed downvote label; rewritten next); `npm test` → 646 passed, 1 skipped; `npm run db:test` → 204 passed, 18 skipped (other suites' files); `npm run db:test:feed` → 19 passed. Not run yet: every browser suite, the controlled-clock feed suite, `size:client-js`.
+- **Browser suites (owner, 2026-11-30: rewrite against the inventory; run feed, controlled-clock feed, communities, shell, zoom, full identity and the default CI suite; typecheck must pass before `/review-checkpoint`; the vote tests must include the three cases below):**
+  - `votes.spec.ts` rewritten (12 tests). Owner's cases: **own downvote pressed after reload** on post, comment and reply in EN and AR, with only the upvote count drawn; **no downvote total or `score`** in any document, RSC or API response the viewer's page receives (post page EN/AR, community page, Home, For you, the vote confirmations) or that the viewer can request directly (post, posts list, comments, replies, and vote replies whose keys are exactly `canVote, ok, upvotes, value`), before and after the viewer votes, with three other users' downvotes stored; **the Replies count never counts what the viewer cannot see**: it matches the comment list on the community page, Home and the post page (EN/AR), a post in another private community never appears, and an outsider, a pending requester and a removed member reach no count (API 404, no count in the HTML, the plain "no access" page). V1–V4 kept: the API part with the new payload (a `downvotes` field is now also rejected as input), the 429 shown with Retry and the pressed state kept, removal ending on the "no access" page with no vote stored, late confirmations. While a vote is saving the buttons keep focus and ignore presses (the old control disabled them); the test checks that a second press sends no second request.
+  - `discussion-actions.spec.ts`: D9 replaced by "upvote count only, filled arrows and aligned actions and composers" (down arrow has no count or description, own downvote pressed after reload, then cleared); D8 and D10 on the vote area (message and Retry sit next to the group); the comments entry point now uses the card's Replies link and checks focus on `#comments-heading`; selectors moved to `[data-replies]`, `[data-composer]`; hydration-gated presses use `pressWhenReady`. Control height checks are now "at least 36px": the rebuilt controls use the 40px compact token (the 2026-11-03 36px target came from the old CSS).
+  - `comments`, `posts`, `replies-notifications`, `communities`, `search`: the post page's refusal is asserted as the plain "no access" heading (and, in `posts`, `[data-access-denied]` with no summary); body checks use `[data-content-body]`; the mixed-script author check uses the comment's accessible name; `pressWhenReady` at the converted sites. `ui-zoom.spec.ts` checks the post page's vote area, Replies count and comments heading at 200% and 400%. The feed component fixture sends the new post shape.
+  - **Shown to fail (owner's vote cases, each with the matching test only, source restored from a copy after each):** server sends `downvotes` again (parser allowing it) → the "never reach me" test fails on the post page HTML; the Replies count not limited to the post → the Replies test fails (no "Replies: 3" link); the down arrow never pressed → both "own downvote" tests fail (`aria-pressed` "false").
+  - **Bug found by the identity run and fixed:** three reply/comment tests failed because the comment status message was hidden while empty (`display: none`) and the form focuses it in the next animation frame, sometimes before React has rendered its text; a hidden element cannot take focus. The message now stays displayed while empty (it has no height) and gets its spacing only when it has text. The sign-in form has the same pattern with `identity.module.css` `.feedback:empty` (Stage 1 code): recorded under Stage 8, not changed here.
+  - **Client JS (gzip, `npm run size:client-js` on the identity run's build):** Home 162.4 -> 164.0; archive 150.6 -> 151.9; `/communities` 158.1 -> 159.4; largest `/communities/[id]` 165.6 -> 167.3; post page 164.2 (first measurement since Stage 0's 143.5 + Stage 1 shell); sign-in 149.2 -> 149.3. Reason for +1.3 to +1.7 KiB on signed-in routes: the rebuilt vote control (shared pill and Button) and the Replies link, which Next.js places in the chunk shared by the signed-in pages.
+  - **Environment:** Docker Desktop had stopped overnight; restarted it and `npm run db:resume`. The first focus run failed on Docker and left an unfinished test database record, `usp_m1b_2557fd904ead_test_e41ad010a3e4` (listed in `.cache/m1b/manifest.json`, not ready). Removed on 2026-11-30 with the owner's approval: the container held only the development database (checked with the tooling's bootstrap role), so only the manifest entry existed; manifest backed up to `.cache/m1b/manifest.before-stale-removal-2026-11-30.json`, then that single entry removed; `npm run db:status` lists only the development database. That entry had made the messaging restart test fail (its restart check validates every manifest entry) and stopped the identity run before its feed group.
+- **Review (2026-11-30, `checkpoint-reviewer`, uncommitted scope):** 0 P1, 1 P2, 6 P3 (+1 minor unit gap). Server rules confirmed: summary is `{ upvotes, value, canVote }` everywhere, nothing else reads `downvotes`/`score`, the Replies count is one batched, authorized, page-bounded query; no security case dropped; new CSS uses logical properties and defined tokens only. Reviewer's checks: lint, typecheck → passed; `npm test` → 646 passed, 1 skipped; `git diff --check` → clean. Not run by the reviewer (as instructed): database and browser suites, build, client JS.
+  - P2-1: `comment-card.tsx` formats times without a fixed time zone (the old card used UTC); it is rendered on the server and again in the browser, so a server and browser in different zones get a hydration mismatch on every post page with comments. Same code in the Stage 2 `post-summary-card.tsx` (server-rendered inside the client community list); `post-detail.tsx` is server-only but shows the server's zone unlabelled. Tests miss it: one machine, one zone.
+  - P3-1: `votes.spec.ts` removal test counts `PostVote` even in the comment case.
+  - P3-2: `votes.spec.ts` Replies test checks the other community's post only on the post page, where it could never appear.
+  - P3-3: `votes.spec.ts` privacy test does not require a For you response to have been captured.
+  - P3-4: `comments.spec.ts` removed-member page check lacks the "no access" heading (covered in `posts.spec.ts`).
+  - P3-5: `communities/action-icons.tsx` has no importers left.
+  - P3-6: `vote-control.module.css` hides the empty `aria-live` message (`display: none`), so announcements can be unreliable (same rule as the old CSS).
+  - Minor: no unit test that `postResponse` rejects a bad `commentCount`.
+  - Residual risks: the post page's Replies link is a `next/link` to `#comments-heading` (no `hashchange`, so focus may not move; only the community-card entry is tested); the count and the comment list are read in separate transactions; no visual or screen-reader pass.
+- **Owner's answers (2026-11-30):**
+  - P2-1: not UTC. One app-wide display time zone setting, default `Asia/Hebron`, used for every post and comment time on the server and in the browser, in all three places; no label while it is the campus zone; `<time dateTime>` with the ISO value; a browser test with the browser in UTC and America/New_York asserting no hydration error and the same text. Messages switch to the same setting in Stage 5 (recorded there).
+  - All six P3s and the unit gap fixed; P3-6: the message area stays in the DOM, visually hidden while empty (never `display: none`), asserted in the EN/AR tests.
+  - The post page's Replies link focus: fix now.
+  - The count and the comment list can differ by one (separate reads while a comment is being saved): accepted, recorded here.
+  - Order: let the running identity run finish; then rerun feed, controlled-clock feed, communities and full identity; re-review only the fixes; commit and push if no P1/P2.
+- **Messaging and full identity after the manifest cleanup (code before the fixes):** `npm run test:e2e:messaging` → 40 passed; `npm run test:e2e:identity` → empty 1, main 238 + 4 skipped, archive 24, messaging 40, feed 31.
+- **Fixes:**
+  - P2-1: `src/ui/display-time.ts`: `NEXT_PUBLIC_DISPLAY_TIME_ZONE` (IANA name, default `Asia/Hebron`, validated with `Intl`; an unknown name throws instead of falling back) and `formatDateTime`, used by `PostSummaryCard`, `PostDetail` and `CommentCard`. Next.js inlines the value into the server and browser bundles, so both format the same text. README documents the setting. Unit tests: default, validation, formatting. Browser test (`comments.spec.ts`): reader contexts with `timezoneId` UTC and America/New_York, EN and AR, on the post page and the community page: each `<time>` shows the Asia/Hebron text, equals the server HTML, keeps the ISO `datetime`, and no hydration error is logged.
+  - Replies link on the post page: `ButtonLink` gained `plain` (a real `<a>` for same-page jumps, so the browser fires `hashchange`), and `DiscussionFocus` also focuses the heading when the link is used again while the address already ends in `#comments-heading`. Keyboard test in EN and AR, including the repeat.
+  - P3-1 to P3-4: test fixes in `votes.spec.ts` and `comments.spec.ts` as the review described. P3-5: `action-icons.tsx` deleted. P3-6: `.message:empty` is now visually hidden (clipped, 1px) instead of `display: none`; `votes.spec.ts` asserts in EN and AR that the polite live region exists, is empty and not `display: none` before the first vote, then shows "Upvote saved.". Unit gap: `communities/content-data.test.ts` (bad `commentCount` and vote totals rejected).
+  - Not changed (outside these three places): the header notification preview formats times in the browser's zone (client-rendered, so no hydration mismatch); recorded under Stage 6.
+- **Re-review of the fixes (2026-11-30, `checkpoint-reviewer`, fixes only):** 0 P1, 0 P2, 4 P3. All fixes verified; the new tests can fail (P3-6's test fails with `display: none`; the time zone test hard-codes the campus text and checks hydration errors). Reviewer's checks: lint, typecheck → passed; `npm test` → 652 passed, 1 skipped; `git diff --check` → clean. Not run by the reviewer (as instructed): database and browser suites, build.
+  - P3-A (fixed, README): `NEXT_PUBLIC_DISPLAY_TIME_ZONE` must be set for `npm run build`; a value set only at server start reaches the server but not the browser bundle and brings the mismatch back. README now says so.
+  - P3-B (recorded, Stage 8): the "used again" focus test probably passes without the new click listener, since Chromium focuses a focusable fragment target on every activation; check by removing the listener, then drop it or note it is for other browsers. The test does guard the plain link (with the router link no `hashchange` fires and it times out).
+  - P3-C (recorded, Stage 6): search results show post dates in UTC (date only), so a post near midnight can show a different date there than on the post page; switch them to the display time zone with the Posts tab rebuild.
+  - P3-D (fixed, README): the vote paragraph still described a total per arrow; it now says only the upvote total is shown.
+  - Residual risks: browsers whose date formatting differs from Node's (older Chrome, Safari, Firefox Arabic patterns) could still mismatch; only Chromium is tested. The plain fragment link adds a history entry; Back/Forward after using it was not checked. No manual screen-reader pass.
+- **Checks after the fixes (2026-11-30):** `npm run lint`, `npm run typecheck` → passed; `npm test` → 652 passed, 1 skipped; `git diff --check` → clean. Focused: `comments` + `votes` → 36 passed and the Arabic "used again" focus test failed on a test race (the page's own `hashchange` focus landed after the test refocused the link); the test now waits for that event, then 10/10 with `USP_E2E_REPEAT=5`. Time zone test shown to fail: formatting in each runtime's own zone (machine zone Asia/Hebron, browsers UTC and New York) → all 4 time zone tests fail (for example UTC browser "7:15 PM" against campus "9:15 PM"); file restored. Final runs: `npm run test:e2e:feed` → 31 passed; controlled-clock feed component suite → 40 passed; `USP_E2E_SPECS=tests/e2e/communities.spec.ts npm run test:e2e:focus` → 43 passed; `npm run test:e2e:identity` → empty 1, main 244 + 4 skipped, archive 24, messaging 40, feed 31. Earlier this session (before the fixes, still valid for unchanged suites): `test:e2e:shell` → 54 passed, 3 skipped; `test:e2e:zoom` → 2 passed; default `npm run test:e2e` → 18 passed. Not run: NVDA, non-Chromium browsers, `size:client-js` after the fixes (small client change: the formatter and the focus listener).
+- **Stage 3 part (a): done.** Committed and pushed with this entry.
+- **Next step:** Stage 3 part (b), Share (C2): detail the plan and show it before editing.
 
 ### 2026-11-29 — Session 10 (continued) — Stage 2 "Done when" check and the readiness helper
 - **State:** done · branch `feat/ui-redesign`, committed and pushed with this entry (on top of `e6e4634`: the merge `866bfaf`, `747e3b8` settings, `e6e4634` plan)

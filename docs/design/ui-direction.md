@@ -93,8 +93,8 @@ Contrast must stay at least 4.5:1 for text and 3:1 for icons and focus indicator
 2. Title (18px/600), excerpt (`text-muted`, line height 1.55).
 3. Action row, separated by a 1px top border: vote control, replies (speech-bubble icon + count), and Save at the far end (bookmark icon). See "Not yet backed by features".
 
-**Vote control** (follows the approved 2026-11-03 decision)
-- One pill containing two buttons: up arrow with its own up count, a thin divider, down arrow with its own down count. No net score.
+**Vote control** (owner decision 2026-11-29, replacing the 2026-11-03 separate totals)
+- One pill containing two buttons: up arrow with the upvote count, a thin divider, then the down arrow with no count. No net score. The client never receives other users' downvote totals.
 - The user's current vote: that arrow is filled and uses `accent`; the other is an outline. `aria-pressed` reflects state; accessible names come from the dictionaries.
 - Arrow icons are original geometric SVG (no third-party icon assets).
 
