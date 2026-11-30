@@ -52,6 +52,9 @@ export function Dialog({ open, onClose, title, description, closeLabel, children
   function finishClose() {
     if (closeReported.current) return;
     closeReported.current = true;
+    // On Escape the dialog is still open (and the page inert) during "cancel":
+    // close it first, so focus can return even if the parent then removes it.
+    if (ref.current?.open) ref.current.close();
     const target = returnFocusTo.current;
     returnFocusTo.current = null;
     if (target?.isConnected) target.focus();

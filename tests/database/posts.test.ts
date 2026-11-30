@@ -108,7 +108,7 @@ describe("M3 posts on disposable PostgreSQL", () => {
     expect(await db.post.count({ where: { communityId: space.id } })).toBe(1);
     await deny(createPost(db, owner.token, space.id, { ...input, body: "Changed" }), 409);
     const read = await readPost(db, owner.token, space.id, results[0].id);
-    expect(Object.keys(read).sort()).toEqual(["authorName", "body", "commentCount", "communityId", "createdAt", "id", "resourceUrl", "title", "type", "vote"].sort());
+    expect(Object.keys(read).sort()).toEqual(["authorName", "body", "commentCount", "communityId", "communityPrivate", "createdAt", "id", "resourceUrl", "title", "type", "vote"].sort());
   });
 
   it("counts every comment and reply of each post in the Replies count, and nothing from other posts", async () => {
@@ -138,6 +138,28 @@ describe("M3 posts on disposable PostgreSQL", () => {
     await deny(listPosts(db, outsider.token, space.id), 404);
     await changeMembership(db, owner.token, space.id, { action: "remove", userId: member.id });
     await deny(readPost(db, member.token, space.id, counted.id), 404);
+  });
+
+  it("marks each post with its community's visibility in every projection, for the Share note", async () => {
+    const owner = await actor(), member = await actor(), browser = await actor();
+    const hidden = await community(owner), open = await community(owner, "PUBLIC");
+    await changeMembership(db, member.token, hidden.id, { action: "join" });
+    await changeMembership(db, owner.token, hidden.id, { action: "approve", userId: member.id });
+    await changeMembership(db, member.token, open.id, { action: "join" });
+    const secret = await createPost(db, owner.token, hidden.id, content()), shared = await createPost(db, owner.token, open.id, content());
+    const expected = { [secret.id]: true, [shared.id]: false };
+    const flags = (items: { id: string; communityPrivate: boolean }[]) =>
+      Object.fromEntries(items.filter(row => row.id in expected).map(row => [row.id, row.communityPrivate]));
+    expect((await readPost(db, member.token, hidden.id, secret.id)).communityPrivate).toBe(true);
+    expect((await readPost(db, member.token, open.id, shared.id)).communityPrivate).toBe(false);
+    expect(flags((await listPosts(db, member.token, hidden.id)).items)).toEqual({ [secret.id]: true });
+    expect(flags((await listPosts(db, member.token, open.id)).items)).toEqual({ [shared.id]: false });
+    expect(flags((await listFeed(db, member.token, new URLSearchParams(), feedKey)).items)).toEqual(expected);
+    expect(flags((await listForYou(db, member.token, new URLSearchParams(), feedKey)).items)).toEqual(expected);
+    // A non-member discovering the public post sees it as public, and the private post not at all.
+    expect(flags((await listForYou(db, browser.token, new URLSearchParams(), feedKey)).items)).toEqual({ [shared.id]: false });
+    expect((await readPost(db, browser.token, open.id, shared.id)).communityPrivate).toBe(false);
+    await deny(readPost(db, browser.token, hidden.id, secret.id), 404);
   });
 
   it("paginates tied timestamps without duplicates and scopes detail and cursors to their community", async () => {

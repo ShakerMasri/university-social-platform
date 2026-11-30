@@ -47,7 +47,7 @@ export async function listForYou(db: PrismaClient, token: unknown, parameters: U
     if (anchor && !await tx.post.findFirst({ where: { AND: [eligible,
       { id: anchor.id, communityId: anchor.communityId, createdAt: anchor.createdAt }] }, select: { id: true } })) throw new CommunityError(404);
     const rows = candidates.length ? await tx.post.findMany({ where: { AND: [eligible, { id: { in: candidates.map(row => row.id) } }] },
-      take: feedPageSize + 1, select: { ...postProjection, community: { select: { name: true } } } }) : [];
+      take: feedPageSize + 1, select: { ...postProjection, community: { select: { name: true, visibility: true } } } }) : [];
     if (rows.length !== candidates.length) throw new CommunityError(409);
     const byId = new Map(rows.map(row => [row.id, row]));
     const ordered = candidates.map(candidate => {

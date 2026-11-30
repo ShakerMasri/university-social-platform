@@ -36,7 +36,7 @@ export async function listFeed(db: PrismaClient, token: unknown, parameters: URL
     if (anchor && !await tx.post.findFirst({ where: { AND: [eligible, { id: anchor.id, createdAt: anchor.createdAt }] }, select: { id: true } })) throw new CommunityError(404);
     const rows = candidates.length ? await tx.post.findMany({ where: { AND: [eligible, { id: { in: candidates.map(row => row.id) } }] },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: feedPageSize + 1,
-      select: { ...postProjection, community: { select: { name: true } } } }) : [];
+      select: { ...postProjection, community: { select: { name: true, visibility: true } } } }) : [];
     if (rows.length !== candidates.length) throw new CommunityError(409);
     const visible = rows.slice(0, feedPageSize), votes = await voteSummaries(tx, "post", visible, userId, true);
     const comments = await postCommentCounts(tx, visible.map(row => row.id));

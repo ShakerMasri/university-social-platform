@@ -9,10 +9,15 @@ import type { VoteSummary } from "../votes/policy.ts";
 import { notifyContent } from "../notifications/delivery.ts";
 
 const projection = { id: true, authorId: true, communityId: true, type: true, title: true, body: true, resourceUrl: true,
-  createdAt: true, author: { select: { profile: { select: { displayName: true } } } } } as const;
+  createdAt: true, author: { select: { profile: { select: { displayName: true } } } },
+  community: { select: { visibility: true } } } as const;
+// communityPrivate tells the Share menu to add "Only members can open this
+// link". It is sent only with a post the viewer may already read, so it
+// reveals nothing new; communities cannot change visibility after creation.
 function publicPost(row: Prisma.PostGetPayload<{ select: typeof projection }>, vote: VoteSummary, commentCount: number) {
   return { id: row.id, communityId: row.communityId, type: row.type, title: row.title, body: row.body,
-    resourceUrl: row.resourceUrl, createdAt: row.createdAt, authorName: row.author?.profile?.displayName ?? null, vote, commentCount };
+    resourceUrl: row.resourceUrl, createdAt: row.createdAt, authorName: row.author?.profile?.displayName ?? null, vote, commentCount,
+    communityPrivate: row.community.visibility === "PRIVATE" };
 }
 
 // The Replies count on a post card: every comment on the post, replies

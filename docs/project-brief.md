@@ -3100,7 +3100,7 @@ These are proposed checkpoints, without deadlines or completion claims. Evaluati
 | M3 — Community interaction | **Agreed local feature scope complete (2026-11-03): implemented, locally verified and merged; not deployed.** B2–B4 and B6 have local feature/access/revocation evidence. Real-user privacy/deletion/retention gates remain open; see the [current scope and evidence](#m3-completion-and-next-milestone--2026-11-03). |
 | M4 — Discovery, archive, and messaging | Deliver B5, B7, and B8 with bilingual retrieval, participant authorization, and duplicate/revocation evidence. The first query-directed archive slice is approved and implemented; see its [current verification and limits](#first-archive-slice--implementation-and-verification). Messaging and personalized-feed decisions remain separate. |
 | M5 — Grounded assistance and baseline evaluation | Deliver B9 and consolidate B10 evidence; assess citation support, access boundaries, usability feedback, latency/cost, and limitations. |
-| M6 — Deployment readiness and later scope review | Decide deployment strategy and obtain authorization; verify operational readiness separately. Review later extensions with the owner only after baseline evaluation. |
+| M6 — Deployment readiness and later scope review | Decide deployment strategy and obtain authorization; verify operational readiness separately. Review later extensions with the owner only after baseline evaluation. Configure one canonical public base URL (owner, 2026-11-30): real sign-in emails and Share links must use it; until then Share builds links from the address the visitor opened, and no base URL exists (sign-in links go only to the local test mailbox). |
 
 ## M1b local foundation — implementation plan
 

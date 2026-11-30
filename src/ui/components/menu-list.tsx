@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useRef, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useId, useRef, type KeyboardEvent, type RefObject } from "react";
 import { classNames } from "../class-names";
 import type { MenuItem } from "./menu";
 import styles from "./menu.module.css";
@@ -10,13 +10,14 @@ import styles from "./menu.module.css";
  * Arrows, Home and End move; Escape closes and returns focus to the
  * trigger; Tab or an outside pointer press closes.
  */
-export default function MenuList({ id, label, items, align, focusOnOpen, rootRef, onClose }: {
-  id: string; label: string; items: readonly MenuItem[]; align: "start" | "end";
+export default function MenuList({ id, label, items, align, note, focusOnOpen, rootRef, onClose }: {
+  id: string; label: string; items: readonly MenuItem[]; align: "start" | "end"; note?: string;
   focusOnOpen: "first" | "last";
   rootRef: RefObject<HTMLDivElement | null>;
   onClose: (returnFocus: boolean) => void;
 }) {
   const listRef = useRef<HTMLUListElement>(null);
+  const noteId = useId();
   const menuItems = () => Array.from(listRef.current?.querySelectorAll<HTMLElement>("[role='menuitem']") ?? []);
   function focusItem(index: number) {
     const all = menuItems();
@@ -48,8 +49,11 @@ export default function MenuList({ id, label, items, align, focusOnOpen, rootRef
     }
   }
 
+  // A menu may hold only items, so the note sits beside the list, not in it.
   return (
-    <ul ref={listRef} id={id} role="menu" aria-label={label} className={classNames(styles.list, align === "end" ? styles.alignEnd : styles.alignStart)} onKeyDown={onKeyDown}>
+    <div className={classNames(styles.list, align === "end" ? styles.alignEnd : styles.alignStart)}>
+    {note && <p id={noteId} className={styles.note}>{note}</p>}
+    <ul ref={listRef} id={id} role="menu" aria-label={label} aria-describedby={note ? noteId : undefined} className={styles.items} onKeyDown={onKeyDown}>
       {items.map((item) => {
         if (item.kind === "separator") return <li key={item.key} role="separator" className={styles.separator} />;
         return (
@@ -71,5 +75,6 @@ export default function MenuList({ id, label, items, align, focusOnOpen, rootRef
         );
       })}
     </ul>
+    </div>
   );
 }

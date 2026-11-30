@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { postText } from "@/i18n/posts";
 import { commentText } from "@/i18n/comments";
 import { communityText } from "@/i18n/communities";
 import { voteText } from "@/i18n/votes";
 import { uiText } from "@/i18n/ui";
+import { shareText } from "@/i18n/share";
+import { ToastProvider } from "@/ui/components/toast";
 
 // Server-rendered states of the post page (Stage 3 part (a), AC 4): the
 // plain "no access" state, load failures and the loaded page, which browser
@@ -31,7 +34,7 @@ const html = (text: string) => text.replaceAll("&", "&amp;").replaceAll("'", "&#
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const link = (href: string, label: string) => new RegExp(`<a\\b[^>]*\\shref="${escape(href)}"[^>]*>${escape(html(label))}</a>`);
 const post = () => ({ id: postId, communityId: id, type: "QUESTION", title, body, resourceUrl: null, createdAt: new Date("2026-11-20T10:00:00Z"),
-  authorName: "Author كاتب", vote: { upvotes: 4, value: -1, canVote: true }, commentCount: 3 });
+  authorName: "Author كاتب", vote: { upvotes: 4, value: -1, canVote: true }, commentCount: 3, communityPrivate: true });
 const comments = () => ({ items: [], next: null, canComment: true, commentRequirement: null });
 
 beforeEach(() => {
@@ -43,7 +46,9 @@ beforeEach(() => {
 describe.each(["en", "ar"] as const)("%s post page states", locale => {
   const text = postText[locale], ui = uiText[locale];
   const render = async (searchParams: Record<string, string> = {}, ids = { id, postId }) =>
-    renderToStaticMarkup(await PostPage({ params: Promise.resolve({ locale, ...ids }), searchParams: Promise.resolve(searchParams) }));
+    // Inside the shell's toast provider, as in the app (Share uses it).
+    renderToStaticMarkup(createElement(ToastProvider, { dismissLabel: ui.dismiss,
+      children: await PostPage({ params: Promise.resolve({ locale, ...ids }), searchParams: Promise.resolve(searchParams) }) }));
 
   it.each([403, 404] as const)("a refused post (%i) shows only the plain no-access state", async status => {
     mocks.read.mockRejectedValue(new CommunityError(status));
@@ -119,5 +124,10 @@ describe.each(["en", "ar"] as const)("%s post page states", locale => {
     expect(page).not.toMatch(/downvotes|score/i);
     expect(page).toContain(`id="comments-heading"`);
     expect(page).toContain(html(commentText[locale].empty));
+    // Share: a menu button named "Share", described by the post title, and
+    // disabled until hydrated. The menu and its private note render only when opened.
+    expect(page).toMatch(new RegExp(`<button[^>]*aria-describedby="post-title-${postId}"[^>]*aria-haspopup="menu"[^>]*>`));
+    expect(page).toContain(html(shareText[locale].share));
+    expect(page).not.toContain(html(shareText[locale].privateNote));
   });
 });

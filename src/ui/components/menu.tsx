@@ -1,7 +1,7 @@
 "use client";
 import { lazy, Suspense, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useHydrated } from "@/app/use-hydrated";
-import { Button, IconButton, type ButtonVariant } from "./button";
+import { Button, IconButton, type ButtonSize, type ButtonVariant } from "./button";
 import styles from "./menu.module.css";
 
 export type MenuItem =
@@ -15,8 +15,15 @@ export type MenuProps = {
   items: readonly MenuItem[];
   /** Icon-only trigger; omit to show `label` as visible text. */
   icon?: ReactNode;
+  /** With `icon`: show the icon and `label` as visible text. */
+  showLabel?: boolean;
   variant?: ButtonVariant;
+  size?: ButtonSize;
   align?: "start" | "end";
+  /** Id of an element that describes the trigger, such as the post it acts on. */
+  describedBy?: string;
+  /** A short line shown above the items and read as the menu's description. */
+  note?: string;
 };
 
 // The open list loads on first use (or when the trigger is hovered or
@@ -29,7 +36,7 @@ const MenuList = lazy(loadMenuList);
  * first item, Arrow Up on the last; arrows, Home and End move; Escape closes
  * and returns focus to the trigger; Tab or an outside click closes.
  */
-export function Menu({ label, items, icon, variant = "ghost", align = "end" }: MenuProps) {
+export function Menu({ label, items, icon, showLabel = false, variant = "ghost", size, align = "end", describedBy, note }: MenuProps) {
   const hydrated = useHydrated();
   const [open, setOpen] = useState(false);
   const [focusOnOpen, setFocusOnOpen] = useState<"first" | "last">("first");
@@ -51,7 +58,9 @@ export function Menu({ label, items, icon, variant = "ghost", align = "end" }: M
 
   const triggerProps = {
     variant,
+    size,
     disabled: !hydrated,
+    "aria-describedby": describedBy,
     "aria-haspopup": "menu" as const,
     "aria-expanded": open,
     "aria-controls": open ? menuId : undefined,
@@ -63,10 +72,10 @@ export function Menu({ label, items, icon, variant = "ghost", align = "end" }: M
 
   return (
     <div ref={rootRef} className={styles.menu}>
-      {icon ? <IconButton {...triggerProps} label={label} icon={icon} /> : <Button {...triggerProps}>{label}</Button>}
+      {icon && !showLabel ? <IconButton {...triggerProps} label={label} icon={icon} /> : <Button {...triggerProps} icon={icon}>{label}</Button>}
       {open && (
         <Suspense fallback={null}>
-          <MenuList id={menuId} label={label} items={items} align={align} focusOnOpen={focusOnOpen} rootRef={rootRef} onClose={close} />
+          <MenuList id={menuId} label={label} items={items} align={align} note={note} focusOnOpen={focusOnOpen} rootRef={rootRef} onClose={close} />
         </Suspense>
       )}
     </div>

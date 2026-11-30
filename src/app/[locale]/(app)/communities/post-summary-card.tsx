@@ -8,6 +8,7 @@ import { excerpt } from "@/ui/excerpt";
 import { formatDateTime } from "@/ui/display-time";
 import { VoteControl } from "./vote-control";
 import { RepliesLink } from "./replies-link";
+import { ShareMenu } from "./share-menu";
 import type { PostItem } from "./content-data";
 import styles from "./post-summary-card.module.css";
 
@@ -19,7 +20,7 @@ const typeTone: Record<PostType, BadgeTone> = {
  * A post in a list (Home feed; community pages in a later part): who wrote
  * it, where and when, its type, title and a short excerpt, then the actions.
  * The title is the link to the post. The action row holds the votes (upvote
- * count only) and the Replies count; save and share join it in Stage 3.
+ * count only), the Replies count and Share; save joins it in Stage 3.
  */
 export function PostSummaryCard({ locale, post, community, note }: {
   locale: Locale;
@@ -61,6 +62,7 @@ export function PostSummaryCard({ locale, post, community, note }: {
       <div className={styles.actions}>
         <VoteControl initial={post.vote} endpoint={`/api/communities/${post.communityId}/posts/${post.id}/vote`} locale={locale} />
         <RepliesLink locale={locale} href={`${href}#comments-heading`} count={post.commentCount} />
+        <ShareMenu locale={locale} communityId={post.communityId} postId={post.id} communityPrivate={post.communityPrivate} describedBy={titleId} />
       </div>
     </article>
   );

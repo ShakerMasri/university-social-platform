@@ -1,0 +1,6 @@
+/* Share sits at the end of the action row, so its end-aligned menu always
+   opens inward and stays on screen, also at 320px and in RTL. */
+.share {
+  display: inline-flex;
+  margin-inline-start: auto;
+}

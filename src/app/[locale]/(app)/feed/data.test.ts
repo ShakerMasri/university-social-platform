@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { feedPageResponse, forYouPageResponse } from "./data";
 const post = { id: "11111111-2222-3333-4444-555555555555", communityId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
   communityName: "CE101 مجتمع", type: "QUESTION", title: "سؤال", body: "Plain <script>text</script>", resourceUrl: null,
-  createdAt: "2026-11-17T00:00:00Z", authorName: "دارس", vote: { upvotes: 0, value: 0, canVote: true }, commentCount: 0 };
+  createdAt: "2026-11-17T00:00:00Z", authorName: "دارس", vote: { upvotes: 0, value: 0, canVote: true }, commentCount: 0, communityPrivate: false };
 const page = { ok: true, items: [post], next: null, viewer: "a".repeat(64) };
 describe("feed response boundary", () => {
   it("requires an accurate reason and cold-start flag on every For You response", () => {

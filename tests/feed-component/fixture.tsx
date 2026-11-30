@@ -2,6 +2,7 @@ import { StrictMode, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { FeedList } from "../../src/app/[locale]/(app)/feed/list";
 import { announceSessionChange } from "../../src/app/[locale]/session-change";
+import { ToastProvider } from "../../src/ui/components/toast";
 
 export type SessionOutcome = 200 | 401 | 403 | 429 | 503 | "malformed" | "offline" | "pending";
 
@@ -18,6 +19,7 @@ const post = {
   resourceUrl: null,
   vote: { upvotes: 0, value: 0, canVote: false },
   commentCount: 0,
+  communityPrivate: false,
 };
 const cursor = cardId + "." + "c".repeat(64);
 const locale = location.pathname.startsWith("/ar/") ? "ar" : "en";
@@ -78,7 +80,8 @@ function LifecycleProbe() {
   return null;
 }
 function render() {
-  root.render(<StrictMode><LifecycleProbe /><FeedList locale={locale} viewer={viewer} forYou={forYou} /></StrictMode>);
+  // Inside the toast provider, as under the app shell (Share uses it).
+  root.render(<StrictMode><ToastProvider dismissLabel="Dismiss"><LifecycleProbe /><FeedList locale={locale} viewer={viewer} forYou={forYou} /></ToastProvider></StrictMode>);
 }
 
 const fixture = {
