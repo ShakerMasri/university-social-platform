@@ -2,6 +2,7 @@ import Link from "next/link";
 import { randomUUID } from "node:crypto";
 import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
+import { signInPath } from "@/server/identity/return-path";
 import { isLocale } from "@/i18n/locales";
 import { peopleText } from "@/i18n/people";
 import { communityId } from "@/server/communities/policy";
@@ -29,7 +30,7 @@ export default async function DirectoryProfilePage({ params }: { params: Promise
     if (error instanceof CommunityError) status = error.status;
     else if (enabled) reportOperationalFailure("profiles.page.failed");
   }
-  if (status === 401) redirect(`/${locale}/signin`);
+  if (status === 401) redirect(signInPath(locale, `/${locale}/people/${id}`));
   const text = peopleText[locale];
   return <>
     <h1>{text.profile}</h1>

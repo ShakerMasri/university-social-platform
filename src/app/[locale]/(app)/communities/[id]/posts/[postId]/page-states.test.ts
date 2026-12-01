@@ -99,9 +99,12 @@ describe.each(["en", "ar"] as const)("%s post page states", locale => {
     expect(page).not.toContain(html(body));
   });
 
-  it("a signed-out visitor goes to sign-in", async () => {
+  it("a signed-out visitor goes to sign-in, carrying this post (and its own query) to return to", async () => {
     mocks.read.mockRejectedValue(new CommunityError(401));
-    await expect(render()).rejects.toThrow(`Redirect /${locale}/signin`);
+    const path = `/${locale}/communities/${id}/posts/${postId}`;
+    await expect(render()).rejects.toThrow(new Error(`Redirect /${locale}/signin?next=${encodeURIComponent(path)}`));
+    mocks.archive.mockResolvedValue({ rootId: other, commentId: other });
+    await expect(render({ comment: other })).rejects.toThrow(new Error(`Redirect /${locale}/signin?next=${encodeURIComponent(`${path}?comment=${other}`)}`));
   });
 
   it("malformed ids and unknown or combined query keys give the 404 page", async () => {

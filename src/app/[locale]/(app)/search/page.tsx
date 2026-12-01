@@ -1,5 +1,6 @@
 import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
+import { signInPath } from "@/server/identity/return-path";
 import { isLocale, type Locale } from "@/i18n/locales";
 import { searchText } from "@/i18n/search";
 import { archiveText } from "@/i18n/archive";
@@ -40,7 +41,7 @@ export default async function SearchPage({ params, searchParams }: {
   const text = searchText[locale];
   const request = readSearchRequest(await searchParams);
   const viewer = await loadViewer();
-  if (viewer.state === "anonymous") redirect(`/${locale}/signin`);
+  if (viewer.state === "anonymous") redirect(signInPath(locale, `/${locale}/search`));
 
   let context: SearchContext | undefined;
   if (viewer.state === "verified") {
@@ -67,7 +68,7 @@ export default async function SearchPage({ params, searchParams }: {
     runs("communities") ? communitySearch(context, request) : undefined,
     request.tab === "posts" ? filterCommunities(context, request) : undefined,
   ]) as [Outcome<PostPage> | undefined, Outcome<PeoplePage> | undefined, Outcome<CommunityPage> | undefined, Outcome<{ items: { id: string; name: string }[]; more: boolean }> | undefined];
-  if ([posts, people, matchingCommunities, communities].some((outcome) => outcome?.status === "signedOut")) redirect(`/${locale}/signin`);
+  if ([posts, people, matchingCommunities, communities].some((outcome) => outcome?.status === "signedOut")) redirect(signInPath(locale, `/${locale}/search`));
 
   const tabs = (["all", "posts", "people", "communities"] as const).map((tab) => ({
     href: searchHref(locale, { tab, query: request.query, community: request.community, type: request.type }),

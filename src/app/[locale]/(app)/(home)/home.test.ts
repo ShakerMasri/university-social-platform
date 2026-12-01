@@ -51,7 +51,7 @@ describe.each(["en", "ar"] as const)("%s home page", locale => {
   });
   it("sends a session that ended meanwhile to sign-in", async () => {
     mocks.viewer = verified; mocks.feed = { state: "signed-out" };
-    await expect(render()).rejects.toThrow(`Redirect /${locale}/signin`);
+    await expect(render()).rejects.toThrow(new Error(`Redirect /${locale}/signin?next=${encodeURIComponent(`/${locale}`)}`));
   });
   it("redirects an unknown tab to plain Home", async () => {
     for (const tab of ["x", "communities", ["for-you", "for-you"]]) await expect(render({ tab })).rejects.toThrow(`Redirect /${locale}`);

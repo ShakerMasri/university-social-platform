@@ -1,6 +1,7 @@
 import Form from "next/form";
 import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
+import { signInPath } from "@/server/identity/return-path";
 import { isLocale, type Locale } from "@/i18n/locales";
 import { communityText } from "@/i18n/communities";
 import { searchText } from "@/i18n/search";
@@ -59,7 +60,7 @@ export default async function Communities({ params, searchParams }: { params: Pr
     load(() => discoverCommunities(context.db, context.token, after)),
     after === undefined ? load(() => listMemberCommunitiesWithNewCounts(context.db, context.token)) : Promise.resolve(undefined),
   ]) : [{ status: "failed" } as const, undefined];
-  if (discovery.status === "signedOut" || yours?.status === "signedOut") redirect(`/${locale}/signin`);
+  if (discovery.status === "signedOut" || yours?.status === "signedOut") redirect(signInPath(locale, `/${locale}/communities`));
   if (discovery.status === "notFound") notFound();
 
   const listing = discovery.status === "ok" ? discovery.value : undefined;

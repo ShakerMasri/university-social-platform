@@ -8,6 +8,7 @@ import { ownDirectoryProfile } from "@/server/profiles/service";
 import { CommunityError } from "@/server/communities/service";
 import { reportOperationalFailure } from "@/server/diagnostics";
 import { sessionCookie } from "@/server/identity/policy";
+import { safeReturnPath, signInPath } from "@/server/identity/return-path";
 import { ProfileForm } from "@/app/[locale]/identity-forms";
 import { readPreferences } from "@/server/notifications/preferences";
 import { NotificationPreferencesForm } from "../notifications/preferences-form";
@@ -21,7 +22,10 @@ export default async function Profile({ params, searchParams }: { params: Promis
   const { locale } = await params;
   if (!isLocale(locale)) notFound();
   // First sign-in step (onboarding): only while no display name is saved.
-  const welcome = (await searchParams).welcome === "1";
+  const query = await searchParams;
+  const welcome = query.welcome === "1";
+  // After the welcome step: back to the page that sent them to sign in, checked again here.
+  const returnTo = welcome ? safeReturnPath(query.next) ?? undefined : undefined;
   let profile: Awaited<ReturnType<typeof ownDirectoryProfile>>;
   let preferences: Awaited<ReturnType<typeof readPreferences>> | undefined;
   let enabled = false;
@@ -32,7 +36,7 @@ export default async function Profile({ params, searchParams }: { params: Promis
     profile = await ownDirectoryProfile(db, token);
     if (profile) preferences = await readPreferences(db, token);
   } catch (error) {
-    if (error instanceof CommunityError && error.status === 401) redirect(`/${locale}/signin`);
+    if (error instanceof CommunityError && error.status === 401) redirect(signInPath(locale, `/${locale}/profile`));
     if (enabled) reportOperationalFailure("profiles.page.failed");
     return <>
       <div className={styles.column}>
@@ -41,11 +45,11 @@ export default async function Profile({ params, searchParams }: { params: Promis
       </div>
     </>;
   }
-  if (!profile) redirect(`/${locale}/signin`);
-  if (welcome && profile.displayName !== null) redirect(`/${locale}`);
+  if (!profile) redirect(signInPath(locale, `/${locale}/profile`));
+  if (welcome && profile.displayName !== null) redirect(returnTo ?? `/${locale}`);
   return <>
     <div className={styles.column}>
-      <ProfileForm key={randomUUID()} locale={locale} profile={profile} welcome={welcome} />
+      <ProfileForm key={randomUUID()} locale={locale} profile={profile} welcome={welcome} returnTo={returnTo} />
       {!welcome && preferences && <NotificationPreferencesForm locale={locale} initial={preferences} />}
     </div>
   </>;

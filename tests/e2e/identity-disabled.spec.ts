@@ -27,9 +27,11 @@ test("ordinary startup leaves synthetic identity disabled", async ({ request, pa
   expect((await request.put("/api/people/profile", { data: { displayName: "Member", directoryVisible: true }, headers: { Origin: "http://127.0.0.1:3100" } })).status()).toBe(503);
   // Old search URLs forward to /search, which needs a session: with identity
   // disabled every visitor lands on the disabled sign-in page, with no form.
+  // The sign-in address carries the search page to return to, without the
+  // search words (safeReturnPath keeps a query only on post pages).
   for (const path of ["/en/people?q=Member", "/en/archive?q=study", "/en/search?q=study"]) {
     await page.goto(path);
-    await expect(page).toHaveURL("http://127.0.0.1:3100/en/signin");
+    await expect(page).toHaveURL(`http://127.0.0.1:3100/en/signin?next=${encodeURIComponent("/en/search")}`);
     await expect(page.getByText("Identity testing is available through the dedicated local test runner.")).toBeVisible();
     await expect(page.getByRole("textbox")).toHaveCount(0);
     await expect(page.getByRole("searchbox")).toHaveCount(0);

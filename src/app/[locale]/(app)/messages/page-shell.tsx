@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { signInPath } from "@/server/identity/return-path";
 import type { Locale } from "@/i18n/locales";
 import { messagingText } from "@/i18n/messaging";
 import { authorized, CommunityError } from "@/server/communities/service";
@@ -20,7 +21,7 @@ export async function MessagingPageShell({ locale, id }: { locale: Locale; id?: 
     if (error instanceof CommunityError) status = error.status;
     else if (enabled) reportOperationalFailure("messaging.page.failed");
   }
-  if (status === 401) redirect(`/${locale}/signin`);
+  if (status === 401) redirect(signInPath(locale, `/${locale}/messages${id ? `/${id}` : ""}`));
   const text = messagingText[locale];
   // Protected snapshots are fetched on mount instead of restoring private
   // history from a cached server payload. Every RSC refresh remounts the client.

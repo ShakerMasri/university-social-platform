@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
+import { signInPath } from "@/server/identity/return-path";
 import { isLocale } from "@/i18n/locales";
 import { communityText } from "@/i18n/communities";
 import { uiText } from "@/i18n/ui";
@@ -86,7 +87,7 @@ export default async function CommunityPage({ params, searchParams }: { params: 
     outcome = { status: "ok", community };
   } catch (error) {
     if (error instanceof CommunityError) {
-      if (error.status === 401) redirect(`/${locale}/signin`);
+      if (error.status === 401) redirect(signInPath(locale, `/${locale}/communities/${id}`));
       if (outcome.status !== "denied" && outcome.status !== "stalePosts") {
         outcome = error.status === 403 || error.status === 404 ? { status: "denied", summary: null } : { status: "failed" };
       }

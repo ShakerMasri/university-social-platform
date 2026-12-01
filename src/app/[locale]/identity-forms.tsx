@@ -44,7 +44,11 @@ function SyntheticEmailHint({ text }: { text: string }) {
   </Fragment>);
 }
 
-export function SignInForm({ locale, preview = false }: { locale: Locale; preview?: boolean }) {
+export function SignInForm({ locale, preview = false, returnTo }: {
+  locale: Locale; preview?: boolean;
+  /** The page to return to after sign-in, already checked by safeReturnPath on the server. */
+  returnTo?: string;
+}) {
   const hydrated = useHydrated();
   const text = identityText[locale];
   const [email, setEmail] = useState("");
@@ -53,7 +57,7 @@ export function SignInForm({ locale, preview = false }: { locale: Locale; previe
   const feedback = useFeedback();
   async function submit(event: FormEvent) {
     event.preventDefault(); setBusy(true);
-    const result = await postIdentity("request", { email, locale });
+    const result = await postIdentity("request", { email, locale, ...(returnTo ? { next: returnTo } : {}) });
     setBusy(false); setRequested(result.ok);
     feedback.show(result.ok ? text.requested : text.failed, result.ok ? "success" : "error");
   }
@@ -117,8 +121,9 @@ export function ConfirmationForm({ locale }: { locale: Locale }) {
     if (result.ok || result.status === 400) clearPendingConfirmation();
     if (result.ok) {
       announceSessionChange();
-      // The profile page sends people who already have a name on to Home.
-      window.location.assign(`/${locale}/profile?welcome=1`);
+      // The profile page sends people who already have a name on to Home, or
+      // to the page they came from (validated there again).
+      window.location.assign(`/${locale}/profile?welcome=1${result.next ? `&next=${encodeURIComponent(result.next)}` : ""}`);
     } else feedback.show(text.linkError, "error");
   }
   return (
@@ -136,11 +141,13 @@ export function ConfirmationForm({ locale }: { locale: Locale }) {
   );
 }
 
-export function ProfileForm({ locale, profile, welcome = false }: {
+export function ProfileForm({ locale, profile, welcome = false, returnTo }: {
   locale: Locale;
   profile: { email: string; displayName: string | null; suggestion: string };
-  /** First sign-in: ask for a display name, then continue to Home. */
+  /** First sign-in: ask for a display name, then continue to Home (or `returnTo`). */
   welcome?: boolean;
+  /** Where to continue after the welcome step, already checked by safeReturnPath. */
+  returnTo?: string;
 }) {
   const hydrated = useHydrated();
   const text = identityText[locale];
@@ -165,7 +172,7 @@ export function ProfileForm({ locale, profile, welcome = false }: {
     pending.current = null;
     setBusy(false);
     if (result.status === 401) window.location.assign(`/${locale}/signin`);
-    else if (result.ok && welcome) window.location.assign(`/${locale}`);
+    else if (result.ok && welcome) window.location.assign(returnTo ?? `/${locale}`);
     else if (result.ok) { announceDisplayName(name.trim()); feedback.show(text.saved, "success"); }
     else feedback.show(result.status === 400 ? text.invalidName : result.status === 429 ? people.rate : text.failed, "error");
   }

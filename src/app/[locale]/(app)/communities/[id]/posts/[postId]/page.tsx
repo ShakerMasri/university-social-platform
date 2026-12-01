@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
+import { signInPath } from "@/server/identity/return-path";
 import { isLocale } from "@/i18n/locales";
 import { postText } from "@/i18n/posts";
 import { uiText } from "@/i18n/ui";
@@ -58,7 +59,8 @@ export default async function PostPage({ params, searchParams }: { params: Promi
     if (error instanceof CommunityError) status = error.status;
     else if (enabled) reportOperationalFailure("comments.page.failed");
   }
-  if (status === 401) redirect(`/${locale}/signin`);
+  // Back to this post after sign-in, with its validated query (safeReturnPath checks it again).
+  if (status === 401) redirect(signInPath(locale, `/${locale}/communities/${id}/posts/${postId}${query.after ? `?after=${query.after}` : query.notification ? `?notification=${query.notification}` : query.comment ? `?comment=${query.comment}` : ""}`));
   const back = <p className={styles.back}><Link prefetch={false} href={`/${locale}/communities/${id}`}>{postText[locale].back}</Link></p>;
   // Private, pending, removed and missing all look the same: the plain "no
   // access" state, with nothing about the community or the post (no summary,

@@ -1,5 +1,6 @@
 import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
+import { signInPath } from "@/server/identity/return-path";
 import { isLocale } from "@/i18n/locales";
 import { notificationText } from "@/i18n/notifications";
 import { identityDatabase, requireLocalIdentity } from "@/server/identity/local";
@@ -19,7 +20,7 @@ export default async function Notifications({ params }: { params: Promise<{ loca
     if (error instanceof CommunityError) status = error.status;
     else if (enabled) reportOperationalFailure("notifications.page.failed");
   }
-  if (status === 401) redirect(`/${locale}/signin`);
+  if (status === 401) redirect(signInPath(locale, `/${locale}/notifications`));
   return <><h1>{notificationText[locale].title}</h1>
     {data ? <NotificationsList locale={locale} initial={data} /> : <p role="alert">{notificationText[locale].failed}</p>}
   </>;

@@ -324,7 +324,8 @@ for (const locale of locales) {
     const anonymous = await browser.newContext({ baseURL: origin });
     try {
       const other = await anonymous.newPage(); await other.goto(`/${locale}/search?q=anything`);
-      await expect(other).toHaveURL(`${origin}/${locale}/signin`);
+      // Sign-in carries the search page to return to, without the search words.
+      await expect(other).toHaveURL(`${origin}/${locale}/signin?next=${encodeURIComponent(`/${locale}/search`)}`);
     } finally { await anonymous.close(); }
     await signIn(context); const marker = `signout${randomUUID().slice(0, 8)}`;
     expect((await context.request.put("/api/people/profile", { data: { displayName: `Search ${marker}` }, headers: { Origin: origin } })).status()).toBe(200);
@@ -332,7 +333,7 @@ for (const locale of locales) {
     await expect(peopleResults(page)).toHaveCount(1);
     await write(context.request, "/api/identity/logout", {});
     await page.reload();
-    await expect(page).toHaveURL(`${origin}/${locale}/signin`);
+    await expect(page).toHaveURL(`${origin}/${locale}/signin?next=${encodeURIComponent(`/${locale}/search`)}`);
     await expect(peopleResults(page)).toHaveCount(0);
   });
 }

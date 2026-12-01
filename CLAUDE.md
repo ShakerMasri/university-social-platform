@@ -72,10 +72,10 @@ The old UI was only a test harness for the server features; it is being rebuilt,
 
 ## Replies
 
-The owner reads replies quickly. Every reply:
+The owner reads replies quickly and is new to building web apps (one e-commerce site before). Use plain, everyday words; if a technical term can't be avoided, explain it in a few words. Every reply:
 
 - Line 1: **Done**, **Blocked** or **Needs your decision**, in one sentence.
-- Then at most 3 short bullets, only on what the owner must know. No file lists, test counts, line references, sizes or internal names.
-- Then **Decisions:** as a numbered list. Each question is answerable with yes/no or a short choice, with your recommendation in brackets.
+- Then at most 3 short bullets on what happened, only what the owner must know. No file lists, test counts, line references, sizes or internal names.
+- Then **Decisions:** as a numbered list. Each question says plainly what it decides, is answerable with yes/no or a short choice, and has your recommendation in brackets.
 
 Keep it under about 10 lines. Details (checks run, files, numbers, reasoning) go in the plan's progress log, or come only when the owner asks. Never hide a failure, risk or skipped check to stay short; state it in one line.

@@ -344,7 +344,8 @@ for (const locale of ["en", "ar"] as const) {
       await expect(page.getByText("Private historical message", { exact: true })).toHaveCount(0);
       await expect(page.getByLabel(text.body, { exact: true })).toHaveCount(0);
       await expect(page.getByText(text.emptyHistory, { exact: true })).toHaveCount(0);
-      await page.reload(); await expect(page).toHaveURL(`/${locale}/signin`);
+      // Sign-in carries the messages page to return to (return-to, 2026-11-30).
+      await page.reload(); await expect.poll(() => { const url = new URL(page.url()); return url.pathname === `/${locale}/signin` && url.searchParams.get("next")?.startsWith(`/${locale}/messages`); }).toBe(true);
     } finally { await other.close(); }
   });
   for (const kind of ["history", "send"] as const) test(`${locale}: delayed ${kind} JSON cannot restore content or navigate after leaving through Next`, async ({ context, page, browser }) => {

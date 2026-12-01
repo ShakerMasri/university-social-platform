@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { signInPath } from "@/server/identity/return-path";
 import { isLocale } from "@/i18n/locales";
 import { communityText } from "@/i18n/communities";
 import { shellText } from "@/i18n/shell";
@@ -21,7 +22,7 @@ export default async function NewCommunity({ params }: { params: Promise<{ local
   if (!isLocale(locale)) notFound();
   const text = communityText[locale];
   const viewer = await loadViewer();
-  if (viewer.state === "anonymous") redirect(`/${locale}/signin`);
+  if (viewer.state === "anonymous") redirect(signInPath(locale, `/${locale}/communities/new`));
   return (
     <div className={styles.page}>
       <p><Link href={`/${locale}/communities`} prefetch={false}>{text.back}</Link></p>

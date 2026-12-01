@@ -3,6 +3,7 @@ import { reportOperationalFailure } from "@/server/diagnostics";
 import { isLocale } from "@/i18n/locales";
 import { identityDatabase, requireLocalIdentity } from "@/server/identity/local";
 import { cookieOptions, newToken, pendingCookie, sessionCookie, syntheticDomain, tokenValid } from "@/server/identity/policy";
+import { returnPathCookie, returnPathCookieOptions, safeReturnPath } from "@/server/identity/return-path";
 import { allowIP, confirmSignIn, logout, ownProfile, ProfileSaveRateLimited, requestSignIn, updateOwnProfile } from "@/server/identity/service";
 import { normalizeEmail, validateDisplayName } from "@/server/database/validation";
 
@@ -47,6 +48,13 @@ export async function GET(request: NextRequest, { params }: Params) {
   }
 }
 
+// The return-after-sign-in path (owner rules, 2026-11-30): validated by
+// safeReturnPath whenever it is set or read, and cleared once used, on a
+// failed confirmation and on sign-out.
+function clearReturnPath(response: NextResponse) {
+  response.cookies.set(returnPathCookie, "", returnPathCookieOptions(0));
+  return response;
+}
 export async function POST(request: NextRequest, { params }: Params) {
   let enabled = false;
   try {
@@ -64,13 +72,16 @@ export async function POST(request: NextRequest, { params }: Params) {
       if (operation === "request") {
         const existing = request.cookies.get(pendingCookie)?.value;
         response.cookies.set(pendingCookie, tokenValid(existing) ? existing : newToken(), { ...cookieOptions(), maxAge: 600 });
+        return response;
       }
-      return response;
+      return clearReturnPath(response);
     }
+    // Any failed confirmation forgets the return path, including malformed ones.
+    const invalid = () => operation === "confirm" ? clearReturnPath(reply({ ok: false }, 400)) : reply({ ok: false }, 400);
     let body: Record<string, unknown>;
-    try { body = await input(request); } catch { return reply({ ok: false }, 400); }
-    const allowed = operation === "request" ? ["email", "locale"] : operation === "confirm" ? ["token", "locale"] : operation === "profile" ? ["displayName"] : [];
-    if (Object.keys(body).some((key) => !allowed.includes(key))) return reply({ ok: false }, 400);
+    try { body = await input(request); } catch { return invalid(); }
+    const allowed = operation === "request" ? ["email", "locale", "next"] : operation === "confirm" ? ["token", "locale"] : operation === "profile" ? ["displayName"] : [];
+    if (Object.keys(body).some((key) => !allowed.includes(key))) return invalid();
     if (operation === "request") {
       if (!isLocale(body.locale)) return reply({ ok: false }, 400);
       const existing = request.cookies.get(pendingCookie)?.value;
@@ -84,14 +95,20 @@ export async function POST(request: NextRequest, { params }: Params) {
       });
       const response = reply({ ok: true }, 202);
       response.cookies.set(pendingCookie, browser, { ...cookieOptions(), maxAge: 600 });
+      // A new request replaces any earlier path; an unsafe or missing one leaves none.
+      const next = safeReturnPath(body.next);
+      if (next) response.cookies.set(returnPathCookie, next, returnPathCookieOptions());
+      else clearReturnPath(response);
       return response;
     }
     if (operation === "confirm") {
-      if (!isLocale(body.locale)) return reply({ ok: false }, 400);
+      if (!isLocale(body.locale)) return invalid();
       const session = await confirmSignIn(db, options, { token: body.token, browser: request.cookies.get(pendingCookie)?.value,
         previousSession: request.cookies.get(sessionCookie)?.value, ip });
-      if (!session) return reply({ ok: false }, 400);
-      const response = reply({ ok: true });
+      if (!session) return clearReturnPath(reply({ ok: false }, 400));
+      // Validated again when read, then cleared: it is used once.
+      const next = safeReturnPath(request.cookies.get(returnPathCookie)?.value);
+      const response = clearReturnPath(reply(next ? { ok: true, next } : { ok: true }));
       response.cookies.set(sessionCookie, session.token, { ...cookieOptions(), expires: session.expiresAt });
       response.cookies.set(pendingCookie, "", { ...cookieOptions(), maxAge: 0 });
       return response;
@@ -114,7 +131,7 @@ export async function POST(request: NextRequest, { params }: Params) {
     const response = reply({ ok: true });
     response.cookies.set(sessionCookie, "", { ...cookieOptions(), maxAge: 0 });
     response.cookies.set(pendingCookie, "", { ...cookieOptions(), maxAge: 0 });
-    return response;
+    return clearReturnPath(response);
   } catch {
     if (enabled) reportOperationalFailure("identity.http.post_failed");
     return reply({ ok: false }, 503);

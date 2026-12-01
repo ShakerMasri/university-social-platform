@@ -1,4 +1,5 @@
 import { notFound, redirect } from "next/navigation";
+import { signInPath } from "@/server/identity/return-path";
 import { dictionaries } from "@/i18n/dictionaries";
 import { isLocale } from "@/i18n/locales";
 import { identityText } from "@/i18n/identity";
@@ -36,7 +37,7 @@ export default async function Home({ params, searchParams }: {
   const site = dictionaries[locale], text = shellText[locale], home = homeText[locale];
   const viewer = await loadViewer();
   const feed = viewer.state === "verified" ? await loadFeedViewer() : null;
-  if (feed?.state === "signed-out") redirect(`/${locale}/signin`);
+  if (feed?.state === "signed-out") redirect(signInPath(locale, `/${locale}`));
 
   return (
     <>
