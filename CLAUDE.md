@@ -72,10 +72,10 @@ The old UI was only a test harness for the server features; it is being rebuilt,
 
 ## Replies
 
-The owner reads replies quickly and is new to building web apps (one e-commerce site before). Use plain, everyday words; if a technical term can't be avoided, explain it in a few words. Every reply:
+The owner reads replies quickly and is new to building web apps (one e-commerce site before). Keep replies short and plain, but use the standard technical terms (authorization, validation, server component, API route, query, migration, etc.); when a term is less common, add a few words after it the first time. When mentioning a change or a check, name where it lives as file + function, e.g. `src/server/posts/access.ts → canViewPost()`. When a flow crosses several parts, show it in one line, e.g. `page → canViewPost() → query`. Every reply:
 
 - Line 1: **Done**, **Blocked** or **Needs your decision**, in one sentence.
-- Then at most 3 short bullets on what happened, only what the owner must know. No file lists, test counts, line references, sizes or internal names.
+- Then at most 3 short bullets on what happened, only what the owner must know. Name the file + function each point is about, but no long file lists, test counts, line references or sizes.
 - Then **Decisions:** as a numbered list. Each question says plainly what it decides, is answerable with yes/no or a short choice, and has your recommendation in brackets.
 
 Keep it under about 10 lines. Details (checks run, files, numbers, reasoning) go in the plan's progress log, or come only when the owner asks. Never hide a failure, risk or skipped check to stay short; state it in one line.
