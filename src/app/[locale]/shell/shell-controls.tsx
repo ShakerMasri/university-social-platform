@@ -6,7 +6,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import type { Locale } from "@/i18n/locales";
 import { shellText } from "@/i18n/shell";
 import { useHydrated } from "@/app/use-hydrated";
-import { CommunitiesIcon, HomeIcon, MessageIcon, MoreIcon, SearchIcon } from "@/ui/icons";
+import { BookmarkIcon, CommunitiesIcon, HomeIcon, MessageIcon, MoreIcon, SearchIcon } from "@/ui/icons";
 import { Avatar } from "@/ui/components/avatar";
 import { Menu } from "@/ui/components/menu";
 import { useToast } from "@/ui/components/toast";
@@ -23,7 +23,7 @@ const MoreDialog = lazy(loadMoreDialog);
 
 const maxSearchLength = 200;
 
-type Section = "home" | "communities" | "search" | "messages";
+type Section = "home" | "communities" | "search" | "messages" | "saved";
 
 /** The section a path belongs to, and whether it is that section's own page. */
 export function currentSection(pathname: string, locale: Locale): { section: Section | null; exact: boolean } {
@@ -31,7 +31,7 @@ export function currentSection(pathname: string, locale: Locale): { section: Sec
   const parts = rest.split("/").filter(Boolean);
   if (parts.length === 0) return { section: "home", exact: true };
   if (parts[0] === "feed") return { section: "home", exact: false };
-  if (parts[0] === "communities" || parts[0] === "messages" || parts[0] === "search") {
+  if (parts[0] === "communities" || parts[0] === "messages" || parts[0] === "search" || parts[0] === "saved") {
     return { section: parts[0], exact: parts.length === 1 };
   }
   return { section: null, exact: false };
@@ -94,6 +94,7 @@ export function PrimaryNav({ locale, refreshKey }: { locale: Locale; refreshKey:
           <li><NavLink href={`/${locale}`} label={text.home} icon={<HomeIcon />} current={ariaCurrent(pathname, locale, "home")} className={styles.navItem} /></li>
           <li><NavLink href={`/${locale}/communities`} label={text.communities} icon={<CommunitiesIcon />} current={ariaCurrent(pathname, locale, "communities")} className={styles.navItem} /></li>
           <li><NavLink href={`/${locale}/messages`} label={text.messages} icon={<MessageIcon />} current={ariaCurrent(pathname, locale, "messages")} className={styles.navItem} /></li>
+          <li><NavLink href={`/${locale}/saved`} label={text.saved} icon={<BookmarkIcon />} current={ariaCurrent(pathname, locale, "saved")} className={styles.navItem} /></li>
         </ul>
       </nav>
       <NavCommunities locale={locale} refreshKey={refreshKey} />

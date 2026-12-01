@@ -7,6 +7,7 @@ import { postInput, postPageSize } from "./policy.ts";
 import { voteSummaries } from "../votes/service.ts";
 import type { VoteSummary } from "../votes/policy.ts";
 import { notifyContent } from "../notifications/delivery.ts";
+import { savedStates } from "../saved/states.ts";
 
 const projection = { id: true, authorId: true, communityId: true, type: true, title: true, body: true, resourceUrl: true,
   createdAt: true, author: { select: { profile: { select: { displayName: true } } } },
@@ -14,10 +15,11 @@ const projection = { id: true, authorId: true, communityId: true, type: true, ti
 // communityPrivate tells the Share menu to add "Only members can open this
 // link". It is sent only with a post the viewer may already read, so it
 // reveals nothing new; communities cannot change visibility after creation.
-function publicPost(row: Prisma.PostGetPayload<{ select: typeof projection }>, vote: VoteSummary, commentCount: number) {
+// saved is the viewer's own bookmark state (savedStates), never anyone else's.
+function publicPost(row: Prisma.PostGetPayload<{ select: typeof projection }>, vote: VoteSummary, commentCount: number, saved: boolean) {
   return { id: row.id, communityId: row.communityId, type: row.type, title: row.title, body: row.body,
     resourceUrl: row.resourceUrl, createdAt: row.createdAt, authorName: row.author?.profile?.displayName ?? null, vote, commentCount,
-    communityPrivate: row.community.visibility === "PRIVATE" };
+    communityPrivate: row.community.visibility === "PRIVATE", saved };
 }
 
 // The Replies count on a post card: every comment on the post, replies
@@ -62,7 +64,8 @@ export function listPosts(db: PrismaClient, token: unknown, value: unknown, curs
     ] } : {}) }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: postPageSize + 1, select: projection });
     const visible = rows.slice(0, postPageSize), votes = await voteSummaries(tx, "post", visible, userId, membership);
     const comments = await postCommentCounts(tx, visible.map(row => row.id));
-    const items = visible.map(row => publicPost(row, votes.get(row.id)!, comments.get(row.id) ?? 0));
+    const saved = await savedStates(tx, visible.map(row => row.id), userId);
+    const items = visible.map(row => publicPost(row, votes.get(row.id)!, comments.get(row.id) ?? 0, saved.has(row.id)));
     // The database clock at the start of this read, the clock post times use:
     // a visit saved with it never hides a post this list could not show (plan C4).
     const [{ now }] = await tx.$queryRaw<{ now: Date }[]>`SELECT now() AS now`;
@@ -77,6 +80,7 @@ export function readPost(db: PrismaClient, token: unknown, value: unknown, postV
     const post = await tx.post.findFirst({ where: { id, communityId: community.id }, select: projection });
     if (!post) throw new CommunityError(404);
     const comments = await postCommentCounts(tx, [post.id]);
-    return publicPost(post, (await voteSummaries(tx, "post", [post], userId, member)).get(post.id)!, comments.get(post.id) ?? 0);
+    const saved = await savedStates(tx, [post.id], userId);
+    return publicPost(post, (await voteSummaries(tx, "post", [post], userId, member)).get(post.id)!, comments.get(post.id) ?? 0, saved.has(post.id));
   });
 }

@@ -1,12 +1,14 @@
 import { postResponse, type PostItem } from "../communities/content-data";
+import { savedCursorPattern } from "@/server/saved/policy";
 
 export type FeedPost = PostItem & { communityName: string; reason?: "joined" | "public" };
 export type FeedPage = { items: FeedPost[]; next: string | null; viewer: string; coldStart?: boolean };
-export function feedPageResponse(value: unknown): FeedPage {
+const feedCursorPattern = /^[0-9a-f-]{36}\.[0-9a-f]{64}$/;
+export function feedPageResponse(value: unknown, cursorPattern = feedCursorPattern): FeedPage {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid feed response");
   const page = value as Record<string, unknown>;
   if (page.ok !== true || !Array.isArray(page.items) || page.items.length > 20 || typeof page.viewer !== "string" ||
-    !/^[0-9a-f]{64}$/.test(page.viewer) || !(page.next === null || typeof page.next === "string" && /^[0-9a-f-]{36}\.[0-9a-f]{64}$/.test(page.next))) throw new Error("Invalid feed page");
+    !/^[0-9a-f]{64}$/.test(page.viewer) || !(page.next === null || typeof page.next === "string" && cursorPattern.test(page.next))) throw new Error("Invalid feed page");
   const items = page.items.map((value: unknown) => {
     const post = postResponse(value);
     const row = value as Record<string, unknown>;
@@ -27,4 +29,11 @@ export function forYouPageResponse(value: unknown): FeedPage {
     return { ...post, reason };
   });
   return { ...page, items, coldStart: source.coldStart };
+}
+
+/** The saved list: the same page shape, every post saved, its own cursor. */
+export function savedPageResponse(value: unknown): FeedPage {
+  const page = feedPageResponse(value, savedCursorPattern);
+  if (page.items.some(post => !post.saved)) throw new Error("Invalid saved page");
+  return page;
 }

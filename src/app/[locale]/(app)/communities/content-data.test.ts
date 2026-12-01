@@ -6,7 +6,7 @@ import { postResponse } from "./content-data";
 const valid = {
   id: "abcdef12-3456-4789-abcd-ef1234567890", communityId: "bbcdef12-3456-4789-abcd-ef1234567890", type: "QUESTION",
   title: "Title", body: "Body", resourceUrl: null, createdAt: "2026-11-20T10:00:00Z", authorName: null,
-  vote: { upvotes: 0, value: 0, canVote: true }, commentCount: 3, communityPrivate: false,
+  vote: { upvotes: 0, value: 0, canVote: true }, commentCount: 3, communityPrivate: false, saved: false,
 };
 
 describe("post response boundary", () => {
@@ -26,6 +26,13 @@ describe("post response boundary", () => {
     void _omitted;
     expect(() => postResponse(missing)).toThrow();
     for (const communityPrivate of ["true", 1, null, "PRIVATE"]) expect(() => postResponse({ ...valid, communityPrivate })).toThrow();
+  });
+  it("requires the viewer's own saved state as a boolean, for the Save toggle", () => {
+    expect(postResponse({ ...valid, saved: true }).saved).toBe(true);
+    const { saved: _omitted, ...missing } = valid;
+    void _omitted;
+    expect(() => postResponse(missing)).toThrow();
+    for (const saved of ["true", 1, null, "saved"]) expect(() => postResponse({ ...valid, saved })).toThrow();
   });
   it("rejects a post whose vote carries another user's downvote total or the net score", () => {
     for (const vote of [{ ...valid.vote, downvotes: 1 }, { ...valid.vote, score: -1 }]) expect(() => postResponse({ ...valid, vote })).toThrow();

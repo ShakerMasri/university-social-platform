@@ -2,7 +2,8 @@
 import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Locale } from "@/i18n/locales";
-import { feedText } from "@/i18n/feed";
+import { feedText, type FeedListText } from "@/i18n/feed";
+import { savedListText } from "@/i18n/saved";
 import { PostSummaryCard } from "../communities/post-summary-card";
 import { Button } from "@/ui/components/button";
 import { EmptyState, ErrorState } from "@/ui/components/state";
@@ -10,22 +11,27 @@ import { Skeleton, SkeletonGroup } from "@/ui/components/skeleton";
 import styles from "./feed.module.css";
 import { onSessionChange } from "@/app/[locale]/session-change";
 import { checkFeedSession } from "./check-session";
-import { feedPageResponse, forYouPageResponse, type FeedPage } from "./data";
+import { feedPageResponse, forYouPageResponse, savedPageResponse, type FeedPage } from "./data";
 
 const feedLoadTimeout = 15_000;
 const sessionRecheckInterval = 25_000;
 const sessionFreshnessLimit = 30_000;
 const sessionCheckTimeout = 5_000;
-type FeedListProps = { locale: Locale; viewer: string; forYou?: boolean };
+/** Which list: Home's two feed tabs, or the viewer's saved posts (plan C3). */
+export type FeedKind = "communities" | "for-you" | "saved";
+type FeedListProps = { locale: Locale; viewer: string; kind: FeedKind };
+const endpoints: Record<FeedKind, string> = { communities: "feed", "for-you": "feed/for-you", saved: "saved" };
+const parsers: Record<FeedKind, (value: unknown) => FeedPage> = { communities: feedPageResponse, "for-you": forYouPageResponse, saved: savedPageResponse };
 type FeedLoad = { controller: AbortController; timeout?: ReturnType<typeof setTimeout> };
 
 export function FeedList(props: FeedListProps) {
-  return <ViewerFeedList key={JSON.stringify([props.locale, props.viewer, Boolean(props.forYou)])} {...props} />;
+  return <ViewerFeedList key={JSON.stringify([props.locale, props.viewer, props.kind])} {...props} />;
 }
 
-function ViewerFeedList({ locale, viewer, forYou = false }: FeedListProps) {
-  const text = feedText[locale];
-  const path = forYou ? "feed/for-you" : "feed";
+function ViewerFeedList({ locale, viewer, kind }: FeedListProps) {
+  const feed = feedText[locale], forYou = kind === "for-you", saved = kind === "saved";
+  const text: FeedListText = saved ? savedListText[locale] : feed;
+  const path = endpoints[kind];
   const [page, setPage] = useState<FeedPage | null>(null);
   const [state, setState] = useState<"loading" | "done" | "failed" | "restart" | "unavailable" | "paused">("loading");
   const [message, setMessage] = useState(text.failed);
@@ -127,7 +133,7 @@ function ViewerFeedList({ locale, viewer, forYou = false }: FeedListProps) {
       if ([400, 404, 409].includes(response.status)) { last.current = undefined; setState("restart"); return; }
       if ([401, 403].includes(response.status)) { setState("unavailable"); return; }
       if (!response.ok) { setMessage(response.status === 429 ? text.rate : text.failed); setState("failed"); return; }
-      const result = (forYou ? forYouPageResponse : feedPageResponse)(await response.json());
+      const result = parsers[kind](await response.json());
       if (!canContinue()) return;
       if (result.viewer !== viewer) { setState("unavailable"); return; }
       if (after && result.next === after) throw new Error("Feed cursor did not advance");
@@ -150,7 +156,7 @@ function ViewerFeedList({ locale, viewer, forYou = false }: FeedListProps) {
         clearTimeout(operation.timeout);
       }
     }
-  }, [cancelRecheck, recheck, text, viewer, path, forYou]);
+  }, [cancelRecheck, recheck, text, viewer, path, kind]);
   useEffect(() => {
     const departure = () => clear("paused");
     const restore = (event: PageTransitionEvent) => {
@@ -194,11 +200,11 @@ function ViewerFeedList({ locale, viewer, forYou = false }: FeedListProps) {
   useEffect(() => {
     if (state !== "loading" && focusAfterLoad.current) { focusAfterLoad.current = false; heading.current?.focus(); }
   }, [page, state]);
-  const home = forYou ? `/${locale}?tab=for-you` : `/${locale}`;
+  const home = saved ? `/${locale}/saved` : forYou ? `/${locale}?tab=for-you` : `/${locale}`;
   const busy = state === "loading";
   return <section aria-labelledby="feed-results" className={styles.feed}>
     <div className={styles.feedHeader}>
-      <h2 id="feed-results" tabIndex={-1} ref={heading} className={styles.feedHeading}>{forYou ? text.forYouResults : text.results}</h2>
+      <h2 id="feed-results" tabIndex={-1} ref={heading} className={styles.feedHeading}>{forYou ? feed.forYouResults : text.results}</h2>
       {page && <Button variant="ghost" size="compact" onClick={() => void load()}>{text.refresh}</Button>}
     </div>
     {busy && <SkeletonGroup label={text.loading} className={styles.cards}>
@@ -211,19 +217,24 @@ function ViewerFeedList({ locale, viewer, forYou = false }: FeedListProps) {
     {state === "unavailable" && <ErrorState announce tone="denied" headingLevel={3} title={text.unavailable} action={<a href={home}>{text.reopen}</a>} />}
     {state === "paused" && <div role="status"><EmptyState headingLevel={3} title={text.paused} action={<Button variant="secondary" onClick={() => void load()}>{text.refresh}</Button>} /></div>}
     {page && <>
-      {page.coldStart && <p role="status" className={styles.notice}>{text.coldStart}</p>}
+      {page.coldStart && <p role="status" className={styles.notice}>{feed.coldStart}</p>}
       {page.items.length === 0
-        ? <div role="status"><EmptyState headingLevel={3} title={forYou ? text.forYouEmpty : text.empty} /></div>
+        // A saved page can be empty while later pages are not: every row it
+        // read was a post the viewer can no longer open (review P3-1).
+        ? saved && page.next
+          ? <p role="status" className={styles.notice}>{savedListText[locale].hiddenOnly}</p>
+          : <div role="status"><EmptyState headingLevel={3} title={forYou ? feed.forYouEmpty : text.empty}
+            action={saved ? <Link prefetch={false} href={`/${locale}`}>{text.discover}</Link> : undefined} /></div>
         : <ul ref={cards} className={styles.cards}>{page.items.map(post => <li key={post.id}>
           <PostSummaryCard locale={locale} post={post} community={{ id: post.communityId, name: post.communityName }}
-            note={post.reason ? (post.reason === "joined" ? text.joinedReason : text.publicReason) : undefined} />
+            note={post.reason ? (post.reason === "joined" ? feed.joinedReason : feed.publicReason) : undefined} />
         </li>)}</ul>}
       {page.next ? <p className={styles.pager}><Button variant="secondary" onClick={() => void load(page.next!)}>{text.next}</Button></p>
         : page.items.length > 0 && <p role="status" className={styles.end}>{text.end}</p>}
     </>}
-    <p className={styles.links}>
-      <Link prefetch={false} href={`/${locale}/communities`}>{text.discover}</Link>
-      {forYou && <Link prefetch={false} href={`/${locale}/search?tab=posts`}>{text.archive}</Link>}
-    </p>
+    {!saved && <p className={styles.links}>
+      <Link prefetch={false} href={`/${locale}/communities`}>{feed.discover}</Link>
+      {forYou && <Link prefetch={false} href={`/${locale}/search?tab=posts`}>{feed.archive}</Link>}
+    </p>}
   </section>;
 }

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { feedPageResponse, forYouPageResponse } from "./data";
+import { feedPageResponse, forYouPageResponse, savedPageResponse } from "./data";
 const post = { id: "11111111-2222-3333-4444-555555555555", communityId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
   communityName: "CE101 مجتمع", type: "QUESTION", title: "سؤال", body: "Plain <script>text</script>", resourceUrl: null,
-  createdAt: "2026-11-17T00:00:00Z", authorName: "دارس", vote: { upvotes: 0, value: 0, canVote: true }, commentCount: 0, communityPrivate: false };
+  createdAt: "2026-11-17T00:00:00Z", authorName: "دارس", vote: { upvotes: 0, value: 0, canVote: true }, commentCount: 0, communityPrivate: false, saved: false };
 const page = { ok: true, items: [post], next: null, viewer: "a".repeat(64) };
 describe("feed response boundary", () => {
   it("requires an accurate reason and cold-start flag on every For You response", () => {
@@ -21,5 +21,12 @@ describe("feed response boundary", () => {
     for (const value of [null, { ...page, viewer: "bad" }, { ...page, next: "bad" }, { ...page, items: [post, post] },
       { ...page, items: Array.from({ length: 21 }, () => post) }, { ...page, items: [{ ...post, communityName: undefined }] },
       { ...page, items: [{ ...post, createdAt: "bad" }] }]) expect(() => feedPageResponse(value)).toThrow();
+  });
+  it("accepts a saved list only with saved posts and the saved cursor shape", () => {
+    const saved = { ...page, items: [{ ...post, saved: true }] };
+    const savedCursor = `${post.id}.1763337600000.${"b".repeat(64)}`, feedCursor = `${post.id}.${"b".repeat(64)}`;
+    expect(savedPageResponse({ ...saved, next: savedCursor }).next).toBe(savedCursor);
+    expect(() => feedPageResponse({ ...saved, next: savedCursor })).toThrow();
+    for (const value of [page, { ...saved, next: feedCursor }, { ...saved, next: `${post.id}.x.${"b".repeat(64)}` }]) expect(() => savedPageResponse(value)).toThrow();
   });
 });

@@ -34,7 +34,7 @@ const html = (text: string) => text.replaceAll("&", "&amp;").replaceAll("'", "&#
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const link = (href: string, label: string) => new RegExp(`<a\\b[^>]*\\shref="${escape(href)}"[^>]*>${escape(html(label))}</a>`);
 const post = () => ({ id: postId, communityId: id, type: "QUESTION", title, body, resourceUrl: null, createdAt: new Date("2026-11-20T10:00:00Z"),
-  authorName: "Author كاتب", vote: { upvotes: 4, value: -1, canVote: true }, commentCount: 3, communityPrivate: true });
+  authorName: "Author كاتب", vote: { upvotes: 4, value: -1, canVote: true }, commentCount: 3, communityPrivate: true, saved: false });
 const comments = () => ({ items: [], next: null, canComment: true, commentRequirement: null });
 
 beforeEach(() => {

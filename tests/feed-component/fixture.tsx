@@ -20,6 +20,7 @@ const post = {
   vote: { upvotes: 0, value: 0, canVote: false },
   commentCount: 0,
   communityPrivate: false,
+  saved: false,
 };
 const cursor = cardId + "." + "c".repeat(64);
 const locale = location.pathname.startsWith("/ar/") ? "ar" : "en";
@@ -81,7 +82,7 @@ function LifecycleProbe() {
 }
 function render() {
   // Inside the toast provider, as under the app shell (Share uses it).
-  root.render(<StrictMode><ToastProvider dismissLabel="Dismiss"><LifecycleProbe /><FeedList locale={locale} viewer={viewer} forYou={forYou} /></ToastProvider></StrictMode>);
+  root.render(<StrictMode><ToastProvider dismissLabel="Dismiss"><LifecycleProbe /><FeedList locale={locale} viewer={viewer} kind={forYou ? "for-you" : "communities"} /></ToastProvider></StrictMode>);
 }
 
 const fixture = {

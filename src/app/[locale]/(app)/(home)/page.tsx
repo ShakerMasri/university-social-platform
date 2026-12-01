@@ -63,7 +63,7 @@ export default async function Home({ params, searchParams }: {
             {/* Keyed by viewer and tab inside FeedList: a Home refresh with the
                 same account keeps the feed, another account or tab restarts it. */}
             {feed?.state === "ready"
-              ? <FeedList locale={locale} viewer={feed.viewer} forYou={tab === "for-you"} />
+              ? <FeedList locale={locale} viewer={feed.viewer} kind={tab === "for-you" ? "for-you" : "communities"} />
               : <ErrorState headingLevel={2} title={feedText[locale].failed} action={<a href={homeHref(locale, tab)}>{home.reload}</a>} />}
           </div>
           <HomeSidePanel locale={locale} />

@@ -35,9 +35,10 @@ export function postResponse(value: unknown): PostItem {
   if (!type) throw new Error("Invalid post type");
   if (!Number.isSafeInteger(row.commentCount) || (row.commentCount as number) < 0) throw new Error("Invalid comment count");
   if (typeof row.communityPrivate !== "boolean") throw new Error("Invalid community visibility");
+  if (typeof row.saved !== "boolean") throw new Error("Invalid saved state");
   return { ...attribution(row), communityId: communityId(row.communityId), type, title: text(row.title),
     resourceUrl: row.resourceUrl === null ? null : text(row.resourceUrl), commentCount: row.commentCount as number,
-    communityPrivate: row.communityPrivate };
+    communityPrivate: row.communityPrivate, saved: row.saved };
 }
 function page<T>(value: unknown, item: (value: unknown) => T, maximum: number): ContentPage<T> {
   const row = record(value);

@@ -33,6 +33,7 @@ model User {
   initiatedConversations DirectConversation[] @relation("DirectInitiator")
   directMessages DirectMessage[]
   communityVisits CommunityVisit[]
+  savedPosts      SavedPost[]
 
   // The composite foreign key binds every challenge to the current email.
   @@unique([id, emailKey])
@@ -156,8 +157,24 @@ model Post {
   comments      Comment[]
   votes         PostVote[]
   notifications Notification[]
+  saves         SavedPost[]
 
   @@index([communityId, createdAt, id])
+}
+
+// A post the user bookmarked (plan C3). Private to that user: read and written
+// only with the session's user id. Goes with the user or the post (cascade);
+// kept while the user cannot read the post and hidden until access returns.
+model SavedPost {
+  userId    String   @db.Uuid
+  postId    String   @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@id([userId, postId])
+  @@index([userId, createdAt(sort: Desc), postId(sort: Desc)])
+  @@index([postId])
 }
 
 model Comment {

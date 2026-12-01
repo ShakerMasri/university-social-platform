@@ -26,15 +26,18 @@ export type ButtonProps = CommonProps & ButtonHTMLAttributes<HTMLButtonElement> 
   pending?: boolean;
 };
 
-export function Button({ variant = "primary", size = "default", icon, pending = false, className, children, type = "button", onClick, disabled, ...props }: ButtonProps) {
+export function Button({ variant = "primary", size = "default", icon, pending = false, className, children, type = "button", onClick, disabled, "aria-disabled": ariaDisabled, ...props }: ButtonProps) {
+  // aria-disabled (unlike disabled) keeps the button focusable: used while
+  // pending, and by callers that make a focused button unavailable.
+  const inactive = pending || ariaDisabled === true || ariaDisabled === "true";
   return (
     <button
       {...props}
       type={type}
       disabled={disabled}
-      aria-disabled={pending || undefined}
+      aria-disabled={inactive || undefined}
       aria-busy={pending || undefined}
-      onClick={pending ? (event) => event.preventDefault() : onClick}
+      onClick={inactive ? (event) => event.preventDefault() : onClick}
       className={buttonClass(variant, size, className)}
     >
       {pending ? <span className={styles.spinner} aria-hidden="true" /> : icon && <span className={styles.icon}>{icon}</span>}

@@ -197,18 +197,51 @@ export function changeMembership(db: PrismaClient, token: unknown, value: unknow
   });
 }
 
+type PostCommunity = { id: string; ownerId: string; visibility: "PUBLIC" | "PRIVATE" };
+// Who may open a community's posts: anyone in a public community; in a private
+// one a current MEMBER, or its owner unless the caller requires membership.
+// This is the post page's rule. Save and the Saved list use it as it is
+// (through withCommunityPostAccess and readableCommunities), never a copy.
+function canReadPosts(community: PostCommunity, userId: string, member: boolean, requirePrivateMembership: boolean) {
+  return community.visibility === "PUBLIC" || member || (!requirePrivateMembership && community.ownerId === userId);
+}
+
 // Posts share the same session/clock and community-lock boundaries as membership
 // changes. Reads hold a shared lock; posting and membership transitions serialize.
 export function withCommunityPostAccess<T>(db: PrismaClient, token: unknown, value: unknown, write: boolean,
-  run: (tx: Transaction, community: { id: string; ownerId: string; visibility: "PUBLIC" | "PRIVATE" }, userId: string, member: boolean) => Promise<T>, budget = "m3-post-write", requirePrivateMembership = false, requireProfile = true) {
+  run: (tx: Transaction, community: PostCommunity, userId: string, member: boolean) => Promise<T>, budget = "m3-post-write", requirePrivateMembership = false, requireProfile = true) {
   const id = communityId(value);
   const execute = async (tx: Transaction, userId: string) => {
     const community = await lockedCommunity(tx, id, write);
     const membership = await tx.communityMembership.findUnique({ where: { communityId_userId: { communityId: id, userId } }, select: { status: true } });
     const member = membership?.status === "MEMBER";
-    if (community.visibility === "PRIVATE" && !member && (requirePrivateMembership || community.ownerId !== userId)) throw new CommunityError(404);
+    if (!canReadPosts(community, userId, member, requirePrivateMembership)) throw new CommunityError(404);
     if (write && !member) throw new CommunityError(403);
     return run(tx, community, userId, member);
   };
   return write ? mutating(db, token, execute, requireProfile, budget) : authorized(db, token, execute);
+}
+
+/**
+ * For a list that mixes communities (the Saved list): which of these
+ * communities' posts the viewer may open right now, by the post page's own
+ * rule (canReadPosts, as readPost calls it), and whether the viewer is a
+ * member. Takes the same shared locks as the post page, sorted, in one round
+ * trip, so a membership change cannot interleave before the transaction ends.
+ * Call inside an authorized transaction with a bounded list of ids.
+ */
+export async function readableCommunities(tx: Transaction, ids: string[], userId: string) {
+  const readable = new Map<string, { member: boolean }>();
+  const sorted = [...new Set(ids)].sort();
+  if (!sorted.length) return readable;
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(id::text, 0))::text
+    FROM (SELECT unnest(${sorted}::uuid[]) AS id ORDER BY id) communities`;
+  const communities = await tx.community.findMany({ where: { id: { in: sorted } }, select: { id: true, ownerId: true, visibility: true } });
+  const members = new Set((await tx.communityMembership.findMany({ where: { userId, status: "MEMBER", communityId: { in: sorted } },
+    select: { communityId: true } })).map(row => row.communityId));
+  for (const community of communities) {
+    const member = members.has(community.id);
+    if (canReadPosts(community, userId, member, false)) readable.set(community.id, { member });
+  }
+  return readable;
 }

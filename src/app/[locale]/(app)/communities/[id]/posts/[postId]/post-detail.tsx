@@ -8,6 +8,7 @@ import { formatDateTime } from "@/ui/display-time";
 import { VoteControl } from "../../../vote-control";
 import { RepliesLink } from "../../../replies-link";
 import { ShareMenu } from "../../../share-menu";
+import { SaveButton } from "../../../save-button";
 import styles from "./post-detail.module.css";
 
 const typeTone: Record<PostType, BadgeTone> = {
@@ -47,6 +48,7 @@ export function PostDetail({ locale, post }: { locale: Locale; post: Awaited<Ret
       <div className={styles.actions}>
         <VoteControl initial={post.vote} endpoint={`/api/communities/${post.communityId}/posts/${post.id}/vote`} locale={locale} />
         <RepliesLink locale={locale} href="#comments-heading" count={post.commentCount} samePage />
+        <SaveButton locale={locale} communityId={post.communityId} postId={post.id} initial={post.saved} describedBy={`post-title-${post.id}`} />
         <ShareMenu locale={locale} communityId={post.communityId} postId={post.id} communityPrivate={post.communityPrivate} describedBy={`post-title-${post.id}`} />
       </div>
     </article>

@@ -24,3 +24,7 @@ export const feedText = {
     paused: "حدّث المنشورات للتحقق من صلاحياتك الحالية وتحميل المحتوى.",
   },
 } satisfies Record<Locale, Record<string, string>>;
+
+/** The feed list's general texts, also supplied by the saved list. */
+export type FeedListText = Pick<typeof feedText.en, "results" | "loading" | "empty" | "discover" | "next" | "refresh" | "retry" | "end" |
+  "failed" | "rate" | "restart" | "unavailable" | "reopen" | "paused">;

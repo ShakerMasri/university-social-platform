@@ -186,6 +186,9 @@ async function migrate(m: LocalManifest, name: string) {
     GRANT SELECT, DELETE ON "CommunityVisit" TO ${identifier(m.runtimeRole)};
     GRANT INSERT ("userId", "communityId", "lastViewedAt") ON "CommunityVisit" TO ${identifier(m.runtimeRole)};
     GRANT UPDATE ("lastViewedAt") ON "CommunityVisit" TO ${identifier(m.runtimeRole)};
+    -- Saved posts: insert and remove one's own rows; no column is ever updated.
+    GRANT SELECT, DELETE ON "SavedPost" TO ${identifier(m.runtimeRole)};
+    GRANT INSERT ("userId", "postId", "createdAt") ON "SavedPost" TO ${identifier(m.runtimeRole)};
     GRANT SELECT ON "PostVote", "CommentVote" TO ${identifier(m.runtimeRole)};
     REVOKE DELETE ON "PostVote", "CommentVote" FROM ${identifier(m.runtimeRole)};
     GRANT INSERT ("postId", "userId", "createdAt", value, "firstUpvotedAt") ON "PostVote" TO ${identifier(m.runtimeRole)};
@@ -296,7 +299,7 @@ async function setup(feedQaWindowsSnapshot?: string) {
 async function test(m: LocalManifest) {
   verifyResources(m);
   // Two complete-history databases and populated Unicode/M2/community/posts upgrade fixtures.
-  const records: DatabaseRecord[] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map(() => ({
+  const records: DatabaseRecord[] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].map(() => ({
     name: `usp_m1b_${m.owner}_test_${randomBytes(6).toString("hex")}`, kind: "test", ready: false,
   }));
   m.databases.push(...records);
@@ -308,7 +311,7 @@ async function test(m: LocalManifest) {
     }
     const result = spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", "--config", "vitest.database.config.mjs"], {
       env: { ...process.env, M1B_TEST_DATABASE: records[0].name, M1B_REPLAY_DATABASE: records[1].name,
-        M1B_UPGRADE_DATABASE: records[2].name, M2_UPGRADE_DATABASE: records[3].name, M3_UPGRADE_DATABASE: records[4].name, M3_POSTS_UPGRADE_DATABASE: records[5].name, M3_COMMENTS_UPGRADE_DATABASE: records[6].name, M3_VOTES_UPGRADE_DATABASE: records[7].name, M3_NOTIFICATIONS_UPGRADE_DATABASE: records[8].name, M4_ARCHIVE_DATABASE: records[9].name, M4_PEOPLE_UPGRADE_DATABASE: records[10].name, M4_MESSAGING_UPGRADE_DATABASE: records[11].name, M4_FEED_DATABASE: records[12].name, M5_VISITS_UPGRADE_DATABASE: records[13].name },
+        M1B_UPGRADE_DATABASE: records[2].name, M2_UPGRADE_DATABASE: records[3].name, M3_UPGRADE_DATABASE: records[4].name, M3_POSTS_UPGRADE_DATABASE: records[5].name, M3_COMMENTS_UPGRADE_DATABASE: records[6].name, M3_VOTES_UPGRADE_DATABASE: records[7].name, M3_NOTIFICATIONS_UPGRADE_DATABASE: records[8].name, M4_ARCHIVE_DATABASE: records[9].name, M4_PEOPLE_UPGRADE_DATABASE: records[10].name, M4_MESSAGING_UPGRADE_DATABASE: records[11].name, M4_FEED_DATABASE: records[12].name, M5_VISITS_UPGRADE_DATABASE: records[13].name, M6_SAVED_UPGRADE_DATABASE: records[14].name },
       encoding: "utf8", windowsHide: true,
     });
     process.stdout.write(result.stdout ?? "");
@@ -333,6 +336,7 @@ async function test(m: LocalManifest) {
       const conversationsBefore = await client.query('SELECT * FROM "DirectConversation" ORDER BY id');
       const messagesBefore = await client.query('SELECT * FROM "DirectMessage" ORDER BY id');
       const visitsBefore = await client.query('SELECT * FROM "CommunityVisit" ORDER BY "userId", "communityId"');
+      const savedBefore = await client.query('SELECT * FROM "SavedPost" ORDER BY "userId", "postId"');
       await migrate(m, records[0].name);
       const after = await client.query('SELECT id, email, "emailKey" FROM "User" ORDER BY id');
       const profilesAfter = await client.query('SELECT * FROM "Profile" ORDER BY "userId"');
@@ -347,6 +351,10 @@ async function test(m: LocalManifest) {
       const conversationsAfter = await client.query('SELECT * FROM "DirectConversation" ORDER BY id');
       const messagesAfter = await client.query('SELECT * FROM "DirectMessage" ORDER BY id');
       const visitsAfter = await client.query('SELECT * FROM "CommunityVisit" ORDER BY "userId", "communityId"');
+      const savedAfter = await client.query('SELECT * FROM "SavedPost" ORDER BY "userId", "postId"');
+      if (!savedBefore.rows.length || JSON.stringify(savedBefore.rows) !== JSON.stringify(savedAfter.rows)) {
+        throw new Error("Migration reapplication changed synthetic saved posts");
+      }
       if (!visitsBefore.rows.length || JSON.stringify(visitsBefore.rows) !== JSON.stringify(visitsAfter.rows)) {
         throw new Error("Migration reapplication changed synthetic community visits");
       }

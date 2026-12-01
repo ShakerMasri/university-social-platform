@@ -308,6 +308,11 @@
 .moreLink:hover {
   background: var(--color-surface-muted);
 }
+.moreLink[aria-current] {
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+  font-weight: var(--weight-semibold);
+}
 
 /* Notifications button and preview */
 .popoverRoot {

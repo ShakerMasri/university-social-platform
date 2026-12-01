@@ -1,0 +1,9 @@
+/* The pressed (saved) state, besides the filled icon: the same soft accent
+   as other pressed toggles, so it does not rely on the icon alone. */
+.save[aria-pressed="true"] {
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+}
+@media (forced-colors: active) {
+  .save[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+}

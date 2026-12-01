@@ -4,6 +4,7 @@ import { authorized, CommunityError, reserveAttempt } from "../communities/servi
 import { validInput } from "../communities/http.ts";
 import { postCommentCounts, postProjection, projectPost } from "../posts/service.ts";
 import { voteSummaries } from "../votes/service.ts";
+import { savedStates } from "../saved/states.ts";
 import { feedInput, feedPageSize, feedViewer } from "./policy.ts";
 import { feedMemberships } from "./memberships.ts";
 import { compareForYou, forYouCursor, groupCutoff, verifyForYouCursor } from "./for-you-policy.ts";
@@ -60,9 +61,11 @@ export async function listForYou(db: PrismaClient, token: unknown, parameters: U
     const votes = await voteSummaries(tx, "post", visible.map(item => item.row), userId, true);
     // One batched comment count, also regardless of the number of communities.
     const comments = await postCommentCounts(tx, visible.map(item => item.row.id));
+    // One batched query for the viewer's own saved state.
+    const saved = await savedStates(tx, visible.map(item => item.row.id), userId);
     const items = visible.map(({ row, currentMember }) => {
       const vote = votes.get(row.id)!;
-      return { ...projectPost(row, { ...vote, canVote: currentMember && vote.canVote }, comments.get(row.id) ?? 0), communityName: row.community.name,
+      return { ...projectPost(row, { ...vote, canVote: currentMember && vote.canVote }, comments.get(row.id) ?? 0, saved.has(row.id)), communityName: row.community.name,
         reason: currentMember ? "joined" as const : "public" as const };
     });
     const last = candidates[feedPageSize - 1];

@@ -108,7 +108,7 @@ describe("M3 posts on disposable PostgreSQL", () => {
     expect(await db.post.count({ where: { communityId: space.id } })).toBe(1);
     await deny(createPost(db, owner.token, space.id, { ...input, body: "Changed" }), 409);
     const read = await readPost(db, owner.token, space.id, results[0].id);
-    expect(Object.keys(read).sort()).toEqual(["authorName", "body", "commentCount", "communityId", "communityPrivate", "createdAt", "id", "resourceUrl", "title", "type", "vote"].sort());
+    expect(Object.keys(read).sort()).toEqual(["authorName", "body", "commentCount", "communityId", "communityPrivate", "createdAt", "id", "resourceUrl", "saved", "title", "type", "vote"].sort());
   });
 
   it("counts every comment and reply of each post in the Replies count, and nothing from other posts", async () => {

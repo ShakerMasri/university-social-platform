@@ -115,6 +115,12 @@ for (const locale of ["en", "ar"] as const) {
       for (const query of ["", `?after=${commentId}`, `?comment=${commentId}`, `?notification=${notificationId}`]) {
         await page.goto(`/${locale}/communities/${hidden}/posts/${secret}${query}`);
         await expect(shareButton(page, locale)).toHaveAccessibleDescription("Private share title");
+        // A ?comment= or ?notification= link moves focus to its target one
+        // frame after the page loads (DiscussionFocus); let that happen first,
+        // or it can take focus from Share mid-test.
+        if (query.startsWith("?comment=") || query.startsWith("?notification=")) {
+          await expect.poll(() => page.evaluate(() => document.activeElement?.id ?? "")).toMatch(/^(comment|post)-/);
+        }
         await copyFrom(page.locator(`#post-${secret}`), canonical(locale, hidden, secret), true);
       }
     } finally { await context.close(); }
