@@ -27,14 +27,29 @@ export async function listReadTime(tx: Transaction) {
   return Number(ms);
 }
 
-/** Time for a new post. Call under the community's exclusive lock, then waitForPostTime. */
+/**
+ * Time for a new post, in epoch milliseconds. Call under the community's
+ * exclusive lock, then waitForPostTime.
+ */
 export async function newPostTime(tx: Transaction) {
-  const [{ at }] = await tx.$queryRaw<{ at: Date }[]>`
-    SELECT date_trunc('milliseconds', clock_timestamp()) + interval '1 millisecond' AS at`;
-  return at;
+  const [{ ms }] = await tx.$queryRaw<{ ms: bigint }[]>`
+    SELECT (extract(epoch FROM date_trunc('milliseconds', clock_timestamp()) + interval '1 millisecond') * 1000)::bigint AS ms`;
+  return Number(ms);
 }
 
-/** Keeps the lock until the database clock reaches the post's time (at most 1 ms). */
-export async function waitForPostTime(tx: Transaction, at: Date) {
-  await tx.$queryRaw`SELECT pg_sleep(GREATEST(0, extract(epoch FROM (${at}::timestamptz - clock_timestamp()))))::text`;
+/** Longest the post-time wait may last, in seconds (review P2-1). */
+export const postTimeWaitLimitSeconds = 0.002;
+
+/**
+ * Keeps the lock until the database clock reaches the post's time: normally
+ * under 1 ms. Capped at postTimeWaitLimitSeconds, because the clock can step
+ * backwards (time sync, a resumed VM) and an uncapped sleep would then hold the
+ * community's exclusive lock, and stall its readers, for the whole step. If
+ * that happens, only that one post may show as new to someone who saw it.
+ * Times travel as epoch milliseconds, never as Date values, so the session's
+ * time zone cannot shift them.
+ */
+export async function waitForPostTime(tx: Transaction, atMs: number) {
+  await tx.$queryRaw`SELECT pg_sleep(LEAST(${postTimeWaitLimitSeconds}::double precision,
+    GREATEST(0, (${atMs}::bigint - extract(epoch FROM clock_timestamp()) * 1000) / 1000.0)))::text`;
 }

@@ -13,6 +13,7 @@ import { communityViewedBudget, countNewPosts, listMemberCommunitiesWithNewCount
 import { newPostCountLimit } from "../../src/server/communities/policy";
 import { formatNewCount } from "../../src/i18n/new-counts";
 import { createPost, listPosts } from "../../src/server/posts/service";
+import { postTimeWaitLimitSeconds, waitForPostTime } from "../../src/server/communities/clock";
 import { assertDatabaseIdentity, databaseUrl, readManifest } from "../../tools/database/targets";
 
 // "N new" counts and visit rows (plan C4, owner decisions 2026-11-27 to 2026-11-29).
@@ -240,6 +241,14 @@ describe("community visits and new post counts", () => {
     try { await membership(reader, id, "join"); } finally { vi.useRealTimers(); }
     await post(owner, id);
     expect((await counts(reader))[id]).toBe(1);
+  });
+
+  // Review P2-1: a backward clock step must never make posting sleep with the lock held.
+  it("caps the post-time wait even when the post time is far ahead of the database clock", async () => {
+    const started = performance.now();
+    await db.$transaction(tx => waitForPostTime(tx, Date.now() + 60_000));
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(postTimeWaitLimitSeconds).toBeLessThanOrEqual(0.002);
   });
 
   // Guards the lock order behind clock.ts: a post saved after the list the

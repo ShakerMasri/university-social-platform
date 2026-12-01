@@ -52,7 +52,7 @@ export function createPost(db: PrismaClient, token: unknown, value: unknown, inp
     }
     // The database clock under the exclusive lock, never the app's (communities/clock.ts).
     const createdAt = await newPostTime(tx);
-    const post = await tx.post.create({ data: { ...data, communityId: community.id, authorId: userId, submissionKey, createdAt }, select: { id: true } });
+    const post = await tx.post.create({ data: { ...data, communityId: community.id, authorId: userId, submissionKey, createdAt: new Date(createdAt) }, select: { id: true } });
     if (data.type === "ANNOUNCEMENT") await notifyContent(tx, community.id, userId, post.id, null);
     await waitForPostTime(tx, createdAt);
     return post;
