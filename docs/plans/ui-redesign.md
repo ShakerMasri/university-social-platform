@@ -1,6 +1,6 @@
 # UI rebuild — "Clear Campus"
 
-Status: Stage 0 done (2026-11-26); Stage 1 done (2026-11-27, `1cd7eb2`); header count fixes done (2026-11-28, `370567f`); Stage 2 part (c) done (2026-11-28, `2653bc6`, follow-up `30968b7`, pushed), follow-up review P3s, source check and build step done (2026-11-28, session 6, `45cd9fb`, pushed); part (b) done (2026-11-29, session 7, `4361a85` and `fbd5bda`, pushed); part (a) done 2026-11-29 (session 8, `8c515de`, pushed; three reviews, last 0 P1/0 P2/3 P3); part (a) privacy fix done 2026-11-29 (session 9, `77ed57b` and test fix `b85ed9b`, pushed; review 0 P1/0 P2/3 P3, P3-1 fixed); minimatch fix merged and Stage 2 "Done when" check done (2026-11-29, `1f4cdda`, pushed): **Stage 2 done**; Stage 3 part (a) done (2026-11-30, pushed; review 0 P1/1 P2/6 P3, fixed; re-review 0 P1/0 P2/4 P3); Stage 3 part (b) Share done (2026-11-30, `f295f48`, pushed; review 0 P1/1 P2/3 P3, all fixed); return to the page after sign-in done (2026-12-01, `807b433`, pushed; review 0 P1/0 P2/3 P3, all fixed); Stage 3 part (c) Save done (2026-12-01, `2171c1d`, pushed; review 0 P1/0 P2/4 P3, fixes for P3-1 to P3-3 and part of P3-4, rest in Stage 8): **Stage 3 done**; "N new" on one database clock (2026-12-01, `f8b6b9c` and `3b5f769`, pushed; review 0 P1/1 P2/1 P3, P2 fixed); next: Stage 4, people and profiles (plan first) · Branch: feat/ui-redesign · Milestone: UI rebuild (after M5-04 closure)
+Status: Stage 0 done (2026-11-26); Stage 1 done (2026-11-27, `1cd7eb2`); header count fixes done (2026-11-28, `370567f`); Stage 2 part (c) done (2026-11-28, `2653bc6`, follow-up `30968b7`, pushed), follow-up review P3s, source check and build step done (2026-11-28, session 6, `45cd9fb`, pushed); part (b) done (2026-11-29, session 7, `4361a85` and `fbd5bda`, pushed); part (a) done 2026-11-29 (session 8, `8c515de`, pushed; three reviews, last 0 P1/0 P2/3 P3); part (a) privacy fix done 2026-11-29 (session 9, `77ed57b` and test fix `b85ed9b`, pushed; review 0 P1/0 P2/3 P3, P3-1 fixed); minimatch fix merged and Stage 2 "Done when" check done (2026-11-29, `1f4cdda`, pushed): **Stage 2 done**; Stage 3 part (a) done (2026-11-30, pushed; review 0 P1/1 P2/6 P3, fixed; re-review 0 P1/0 P2/4 P3); Stage 3 part (b) Share done (2026-11-30, `f295f48`, pushed; review 0 P1/1 P2/3 P3, all fixed); return to the page after sign-in done (2026-12-01, `807b433`, pushed; review 0 P1/0 P2/3 P3, all fixed); Stage 3 part (c) Save done (2026-12-01, `2171c1d`, pushed; review 0 P1/0 P2/4 P3, fixes for P3-1 to P3-3 and part of P3-4, rest in Stage 8): **Stage 3 done**; "N new" on one database clock (2026-12-01, `f8b6b9c` and `3b5f769`, pushed; review 0 P1/1 P2/1 P3, P2 fixed); identity run passed on `483bf60` (2026-12-01); next: Stage 4, people and profiles (plan approved 2026-12-01, building) · Branch: feat/ui-redesign · Milestone: UI rebuild (after M5-04 closure)
 
 ## Goal
 
@@ -778,6 +778,44 @@ Reason for the part (c) growth (+0.3 to +0.4 KiB on routes with post cards): the
 ## Progress log
 
 Newest first; filled by /handoff and /review-checkpoint.
+
+### 2026-12-01 — Session 14 — Stage 4 plan (people and profiles)
+- **State:** plan only, awaiting approval · branch `feat/ui-redesign` at `483bf60`, clean before this entry · no application code changed.
+- **Owner's approval (2026-12-01):** decisions 1–5 yes, all as recommended. Keep the single privacy note on the profile page (already decided). The person page never shows another user's email or anything the directory rules hide. Build, run the tests, then stop: the owner types `/review-checkpoint`.
+- **Identity run (owner's first step):** `npm run test:e2e:identity` on `483bf60` → empty 1, main 268 passed + 4 skipped, archive 24, messaging 40, feed 31. This covers the Save review fixes and the 2 ms cap in `communities/clock.ts → waitForPostTime()`. The logged `*.failed` lines come from the suites' own failure tests.
+- **What exists today (read, not changed):**
+  - Person page `people/[id]/page.tsx`: a plain `h1` "Profile", the name in an `h2`, the directory notice, then either "set up your name" (viewer has no profile), nothing (own page), or `MessageComposer` (other person). Errors: one `role="alert"` line (404 / 429 / other). No tokens and no layout.
+  - People tab cards (`search/results.tsx`): the name as a link. The data is `{ id, displayName }` only (`profiles/service.ts → searchPeople()`).
+  - Profile `/profile`: `ProfileForm` (`identity-forms.tsx`: email, display name, Save, Sign out; also the welcome step) is already rebuilt, and `NotificationPreferencesForm` already sits on this page (Stage 1 moved it). The preferences form still uses old markup (`form-panel`, bare checkboxes and button). Theme is only the header toggle (`ui/theme.ts`, `theme` cookie, light/dark; no way back to "follow the system"). Language is only the header link (the locale in the URL; nothing stored).
+- **Scope:**
+  - People tab cards: `Card` with the initials `Avatar` and the name as the link. Same data, query and paging.
+  - Person page: initials avatar and name as the page `h1`, the directory notice, a "Message" section with the existing composer (same rules: hidden on your own page, "add your name first" for a viewer with no profile), and a back link to People search. Loading, 404 ("not available"), 429 and error with Retry in EN/AR. The server read stays `readDirectoryProfile()`, unchanged.
+  - Profile and settings: one page with sections Profile (email, name, Save), Appearance (theme), Language, Notifications (three switches, Save), then Sign out. The welcome step stays as it is (name only). The preferences form is rebuilt with tokens and a new shared checkbox/radio field in `src/ui/components/field.tsx`. The preferences route and `notifications/preferences.ts` stay unchanged.
+  - Tests: rewrite `people.spec.ts` against the inventory below (with `pressWhenReady`, Stage 8 P3-4 for this file); add the preferences round-trip; update the person page unit test (`profile-page.test.ts`) for the new states.
+- **Out of scope:** a user's posts, communities or join date on the person page (backlog item "user's posts on profile"); profile pictures (decision 9); storing a language preference on the server; any change to directory rules, the people query, the routes or the schema; the mobile More sheet rework.
+- **Security cases to keep (inventory):**
+  - `people.spec.ts`: 401 for signed-out People search and person reads; 403 without Origin; 400 for extra fields (`directoryVisible`, `userId`), empty names, repeated or unknown query keys and bad cursors; generic `{ ok: false }` 404; only `id` and `displayName` in results, and the directory id is not the user id; found without shared membership; no hiding control; showing the suggested name creates no profile; one shared save budget across both profile routes and sessions (429 with no change); control and bidi characters refused on both routes with no change; Unicode-number typo matching.
+  - `messaging.spec.ts` (person page): no self-contact on own-profile URLs in any letter case; a mixed-case peer URL keeps a working contact form with the lower-case endpoint; history stays readable after the peer's profile is gone.
+  - `search.spec.ts`: the People tab lists only saved, verified profiles and pages correctly.
+  - `replies-notifications.spec.ts`: preferences save by keyboard with EN/AR feedback (moves to the round-trip test).
+  - `ui-components.spec.ts`: theme follows the system, then a stored choice, with no script before paint; the toggle choice persists.
+- **Owner decisions needed:**
+  1. Theme on Profile: three choices, System / Light / Dark, where System clears the `theme` cookie; the header toggle stays. [yes: adds a small client control; today there is no way back to the system theme]
+  2. Language on Profile: two choices that open `/profile` in the other language, the same as the header link; nothing stored on the server. [yes: storing it would be a new server feature; the URL still decides]
+  3. Person page shows only the avatar, name, directory notice, Message and the back link. [yes: posts or communities on profiles need their own access rules and stay in the backlog]
+  4. One checkpoint for all of Stage 4, with one review before the commit. [yes: the stage is small; split (a) people pages, (b) Profile if the review finds a lot]
+  5. "My communities" on phones: leave it for Stage 8 with the More sheet rework, not in Stage 4. [yes: Stage 4 does not change the More sheet]
+- **Acceptance criteria:**
+  1. People cards and the person page use tokens only (no new `legacy-pages.css` rules), with logical properties, and work in EN/AR, both themes, at 320px and at 400% zoom.
+  2. The person page has loading, not available (404), rate-limited (429) and error states with Retry in EN/AR; the name renders with `bdi` and `dir="auto"`.
+  3. Every inventory case above still passes; the directory API still returns only `id` and `displayName`.
+  4. Preferences round-trip: change all three on Profile by keyboard, see the saved message, reload, and the values are kept. A second user's preferences are unchanged. Signed out → 401; no Origin → 403; extra field → 400; values unchanged after each refusal.
+  5. Theme on Profile: System, Light and Dark each persist after reload with no flash; System follows the browser's colour scheme; the header toggle and the Profile control show the same choice.
+  6. Language on Profile keeps you on Profile in the other language, with focus on the page heading.
+  7. Keyboard reaches every control, focus is visible, and status messages are announced (live region kept in the DOM while empty).
+  8. Client JS for `/profile` and `/people/[id]` stays within the recorded baseline, or the growth has a written reason.
+- **Checks to run:** lint, typecheck, `npm test`; the rewritten `people` suite and `search`, `messaging`, `replies-notifications`, `ui-components` via `test:e2e:focus`; `test:e2e:shell`, `test:e2e:zoom`, `size:client-js`; full `test:e2e:identity` before the review. No database change, so no `db:test`.
+- **Done when:** the directory rules are unchanged, preferences, theme and language are reachable from Profile, and the checks above pass.
 
 ### 2026-12-01 — Session 13 — Handoff: Save, Stage 3 done, "N new" on one clock
 - **State:** done · branch `feat/ui-redesign` at `3b5f769` (pushed, level with origin) · uncommitted: this handoff (plan and brief)
