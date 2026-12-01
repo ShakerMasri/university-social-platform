@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { Client } from "pg";
@@ -217,6 +217,60 @@ describe("community visits and new post counts", () => {
     expect(formatNewCount(shown[capped], "en")).toBe("99+");
     expect(shown[exact]).toBe(99);
     expect(formatNewCount(shown[exact], "en")).toBe("99");
+  });
+
+  // Owner, 2026-12-01: post times and visit times must come from one clock.
+  // Prisma fills @default(now()) from the app server's clock, which in a
+  // deployment can run behind (or ahead of) the database's.
+  it("counts a post made after the list the viewer saw even when the app server's clock runs behind the database's", async () => {
+    const owner = await user(), reader = await user(), id = await community(owner);
+    await membership(reader, id, "join");
+    const seen = (await listPosts(db, reader.token, id)).loadedAt;
+    expect(await markCommunityViewed(db, reader.token, id, seen)).toMatchObject({ advanced: true });
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() - 2000 });
+    try {
+      await createPost(db, owner.token, id, { requestId: randomUUID(), type: "DISCUSSION", title: "After the visit منشور", body: "Synthetic body" });
+    } finally { vi.useRealTimers(); }
+    expect((await counts(reader))[id]).toBe(1);
+  });
+
+  it("counts a post made after joining even when the app server's clock runs ahead of the database's", async () => {
+    const owner = await user(), reader = await user(), id = await community(owner);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 2000 });
+    try { await membership(reader, id, "join"); } finally { vi.useRealTimers(); }
+    await post(owner, id);
+    expect((await counts(reader))[id]).toBe(1);
+  });
+
+  // Guards the lock order behind clock.ts: a post saved after the list the
+  // viewer saw counts as new, even when its transaction began before that
+  // list was read. (It also passed before the one-clock fix, because Prisma
+  // stamped the time at insert, after the lock.)
+  it("counts a post that waited for the community lock while the viewer read the list", async () => {
+    const owner = await user(), reader = await user(), id = await community(owner);
+    await membership(reader, id, "join");
+    // A reader holding the community's shared lock, like a posts list read.
+    const listRead = new Client({ connectionString: databaseUrl(manifest, name!, "migration") }); await listRead.connect();
+    let pending: Promise<unknown> | undefined;
+    try {
+      await listRead.query("BEGIN");
+      await listRead.query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1::text, 0))", [id]);
+      const readerPid = Number((await listRead.query("SELECT pg_backend_pid() AS pid")).rows[0].pid);
+      // The post starts now and waits for the exclusive lock.
+      pending = createPost(db, owner.token, id, { requestId: randomUUID(), type: "DISCUSSION", title: "Waited منشور", body: "Synthetic body" });
+      await expect.poll(async () => Number((await migration.query(
+        "SELECT count(*) FROM pg_stat_activity WHERE $1::integer = ANY(pg_blocking_pids(pid))", [readerPid])).rows[0].count), { timeout: 5000 }).toBe(1);
+      // The list's read time, taken under the lock, after the post began.
+      const seen = Number((await listRead.query("SELECT (extract(epoch FROM date_trunc('milliseconds', clock_timestamp())) * 1000)::bigint AS ms")).rows[0].ms);
+      await listRead.query("COMMIT");
+      await pending;
+      expect(await markCommunityViewed(db, reader.token, id, seen)).toMatchObject({ advanced: true });
+      expect((await counts(reader))[id]).toBe(1);
+    } finally {
+      await listRead.query("ROLLBACK").catch(() => undefined);
+      await pending?.catch(() => undefined);
+      await listRead.end();
+    }
   });
 
   it("saves a visit as of the list the viewer saw: posts after it stay new, an older time never replaces a newer one, and the future is capped", async () => {

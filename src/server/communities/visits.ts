@@ -2,6 +2,7 @@ import "server-only";
 import type { Prisma, PrismaClient } from "../../generated/prisma/client.ts";
 import type { Locale } from "../../i18n/locales.ts";
 import { sortByName } from "../../i18n/community-order.ts";
+import { listReadTime } from "./clock.ts";
 import { authorized, CommunityError, memberCommunityRows, reserveAttempt, withCommunityPostAccess } from "./service.ts";
 import { databaseTime, navCommunityLimit, newPostCountLimit } from "./policy.ts";
 
@@ -48,13 +49,15 @@ export async function markCommunityViewed(db: PrismaClient, token: unknown, valu
   await reserveAttempt(db, token, communityViewedBudget);
   return withCommunityPostAccess(db, token, value, false, async (tx, community, userId, member) => {
     if (!member) throw new CommunityError(403);
+    // Capped with the same clock as post and list times, under the same lock (clock.ts).
+    const visitedAt = Math.min(loadedAt, await listReadTime(tx));
     // The first CTE reads the row as it was before this statement's upsert.
     const [row] = await tx.$queryRaw<{ advanced: boolean; savedAt: Date }[]>`
       WITH previous AS (
         SELECT "lastViewedAt" FROM "CommunityVisit" WHERE "userId" = ${userId}::uuid AND "communityId" = ${community.id}::uuid
       ), saved AS (
         INSERT INTO "CommunityVisit" ("userId", "communityId", "lastViewedAt")
-        VALUES (${userId}::uuid, ${community.id}::uuid, LEAST(statement_timestamp(), to_timestamp(${loadedAt}::double precision / 1000)))
+        VALUES (${userId}::uuid, ${community.id}::uuid, to_timestamp(${visitedAt}::double precision / 1000))
         ON CONFLICT ("userId", "communityId") DO UPDATE
         SET "lastViewedAt" = GREATEST("CommunityVisit"."lastViewedAt", EXCLUDED."lastViewedAt")
         RETURNING "lastViewedAt"

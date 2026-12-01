@@ -8,6 +8,7 @@ import { voteSummaries } from "../votes/service.ts";
 import type { VoteSummary } from "../votes/policy.ts";
 import { notifyContent } from "../notifications/delivery.ts";
 import { savedStates } from "../saved/states.ts";
+import { listReadTime, newPostTime, waitForPostTime } from "../communities/clock.ts";
 
 const projection = { id: true, authorId: true, communityId: true, type: true, title: true, body: true, resourceUrl: true,
   createdAt: true, author: { select: { profile: { select: { displayName: true } } } },
@@ -49,8 +50,11 @@ export function createPost(db: PrismaClient, token: unknown, value: unknown, inp
           existing.title !== data.title || existing.body !== data.body || existing.resourceUrl !== data.resourceUrl) throw new CommunityError(409);
       return { id: existing.id };
     }
-    const post = await tx.post.create({ data: { ...data, communityId: community.id, authorId: userId, submissionKey }, select: { id: true } });
+    // The database clock under the exclusive lock, never the app's (communities/clock.ts).
+    const createdAt = await newPostTime(tx);
+    const post = await tx.post.create({ data: { ...data, communityId: community.id, authorId: userId, submissionKey, createdAt }, select: { id: true } });
     if (data.type === "ANNOUNCEMENT") await notifyContent(tx, community.id, userId, post.id, null);
+    await waitForPostTime(tx, createdAt);
     return post;
   });
 }
@@ -66,10 +70,10 @@ export function listPosts(db: PrismaClient, token: unknown, value: unknown, curs
     const comments = await postCommentCounts(tx, visible.map(row => row.id));
     const saved = await savedStates(tx, visible.map(row => row.id), userId);
     const items = visible.map(row => publicPost(row, votes.get(row.id)!, comments.get(row.id) ?? 0, saved.has(row.id)));
-    // The database clock at the start of this read, the clock post times use:
+    // Read under the shared lock with the clock post times use (communities/clock.ts):
     // a visit saved with it never hides a post this list could not show (plan C4).
-    const [{ now }] = await tx.$queryRaw<{ now: Date }[]>`SELECT now() AS now`;
-    return { items, next: rows.length > postPageSize ? items.at(-1)!.id : null, loadedAt: now.getTime(),
+    const loadedAt = await listReadTime(tx);
+    return { items, next: rows.length > postPageSize ? items.at(-1)!.id : null, loadedAt,
       canPost: membership && Boolean(await tx.profile.findUnique({ where: { userId }, select: { userId: true } })),
       canAnnounce: community.ownerId === userId };
   });

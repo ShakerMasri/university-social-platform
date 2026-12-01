@@ -2,6 +2,7 @@ import "server-only";
 import type { Prisma, PrismaClient } from "../../generated/prisma/client.ts";
 import { sessionInTransaction } from "../identity/service.ts";
 import { consumeUserAttempt } from "../identity/attempt-budget.ts";
+import { listReadTime } from "./clock.ts";
 import { communityId, communityInput, communityPageSize, membershipInput, membershipLimit } from "./policy.ts";
 
 export class CommunityError extends Error {
@@ -193,7 +194,10 @@ export function changeMembership(db: PrismaClient, token: unknown, value: unknow
     // status, and never downgrade an approved private member to PENDING.
     if (await tx.communityMembership.findUnique({ where: { communityId_userId: where } })) return;
     if (await tx.communityMembership.count({ where: { userId } }) >= membershipLimit) throw new CommunityError(429);
-    await tx.communityMembership.create({ data: { ...where, status: community.visibility === "PUBLIC" ? "MEMBER" : "PENDING" } });
+    // The join time bounds "N new" (posts before it are never new), so it uses
+    // the same database clock as post times, under this exclusive lock (clock.ts).
+    const createdAt = new Date(await listReadTime(tx));
+    await tx.communityMembership.create({ data: { ...where, status: community.visibility === "PUBLIC" ? "MEMBER" : "PENDING", createdAt } });
   });
 }
 
