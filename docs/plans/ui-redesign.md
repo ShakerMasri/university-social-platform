@@ -389,7 +389,7 @@ Each stage is one checkpoint: review, then commit on `feat/ui-redesign`. Main is
 - Checks to run: lint, typecheck, unit tests, build; rewritten `identity`, `locales`, `ui-layout`, `ui-zoom` and `archive`/`people` search suites; the C1 browser tests for posts and people, including the redirects; the e2e CI suite.
 - Done when: a user can sign in, onboard and move around the whole app in the new shell, even though inner pages are still unstyled.
 
-### Stage 2 — Home, feed, communities (+ new counts, community search)
+### Stage 2 — Home, feed, communities (+ new counts, community search) (done 2026-11-29, `1f4cdda`)
 - **Split (owner, 2026-11-28):** three parts, each with its own review and commit, in this order: (c) Home feed and side panel; (b) Communities pages, community search and the "no access" page; (a) "N new" data and counts. Pages are built so the counts can be added later without reworking them.
 - **Part (c) plan, approved 2026-11-28:**
   - Home is the feed for verified users: composer, tabs "Your communities" / "For you" (`/[locale]?tab=for-you`), post cards. Anonymous landing and the unavailable state stay. An unknown `tab` value redirects to `/[locale]`.
@@ -512,7 +512,7 @@ Each stage is one checkpoint: review, then commit on `feat/ui-redesign`. Main is
   - `db:review` for the migration.
 - Done when: AC 1, 4 and 5 hold for these pages, and the feed revalidation cases still pass.
 
-### Stage 3 — Posts, comments, replies, votes (+ share, save)
+### Stage 3 — Posts, comments, replies, votes (+ share, save) (done 2026-12-01, `2171c1d`)
 - **Owner decisions (2026-11-29):**
   - **Split:** three parts, each with its own review and commit, in this order: (a) post page, comments, replies and votes; (b) Share (C2); (c) Save (C3). Share comes before Save (priority list) and needs no migration.
   - **Vote display (replaces the 2026-11-03 "separate vote totals" decision in the brief):** posts and comments show only the upvote count. The downvote button stays, with its pressed state. Downvotes stay stored and counted on the server and remain available to ranking. The client never receives other users' downvote count or anything it can be derived from (the net `score`), not in API responses and not in the page data. A user still sees their own vote (up, down or none). Reason: avoid discouraging students from asking questions.
@@ -592,7 +592,7 @@ Each stage is one checkpoint: review, then commit on `feat/ui-redesign`. Main is
   - **Done when:** the C3 tests and the owner's rules above pass in Chromium, the existing discussion, feed and shell suites still pass, and the client JS growth is recorded with its reason.
 - Done when: all existing discussion security cases pass in the new UI, the C2 and C3 tests pass, and no response or page data carries another user's downvote count.
 
-### Stage 4 — People and profiles
+### Stage 4 — People and profiles (done 2026-12-02, `ad41037`)
 - Steps:
   - Final People tab result cards and the person page.
   - Own profile and settings: name, theme, language, and notification preferences moved here.
