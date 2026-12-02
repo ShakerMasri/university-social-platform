@@ -203,7 +203,7 @@ async function migrate(m: LocalManifest, name: string) {
     GRANT UPDATE (announcements, replies, upvotes) ON "NotificationPreference" TO ${identifier(m.runtimeRole)};
     GRANT SELECT ON "Post" TO ${identifier(m.runtimeRole)};
     GRANT SELECT, INSERT ON "DirectConversation", "DirectMessage" TO ${identifier(m.runtimeRole)};
-    GRANT UPDATE (state, "pendingMessages", "firstBlocked", "secondBlocked") ON "DirectConversation" TO ${identifier(m.runtimeRole)};
+    GRANT UPDATE (state, "pendingMessages", "firstBlocked", "secondBlocked", "lastMessageAt", "firstReadAt", "secondReadAt") ON "DirectConversation" TO ${identifier(m.runtimeRole)};
     GRANT INSERT (id, "communityId", "authorId", "submissionKey", type, title, body, "resourceUrl", "createdAt") ON "Post" TO ${identifier(m.runtimeRole)};`);
   console.log(`Reviewed migration history applied: ${name}`);
 }

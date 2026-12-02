@@ -6,6 +6,7 @@ import { sessionCookie, tokenValid } from "@/server/identity/policy";
 import { CommunityError } from "@/server/communities/service";
 import { ownDirectoryProfile } from "@/server/profiles/service";
 import { countUnreadNotifications } from "@/server/notifications/service";
+import { countUnreadConversations } from "@/server/messaging/service";
 import { reportOperationalFailure } from "@/server/diagnostics";
 
 /**
@@ -17,11 +18,14 @@ import { reportOperationalFailure } from "@/server/diagnostics";
  * - verified: account controls. `unread` is null when only the notification
  *   count failed; the rest of the header still works. The count is capped
  *   (see unreadCountLimit), so a value above the limit means "more".
+ *   `messagesUnread` is the number of unread conversations, the same way:
+ *   null when only that count failed, capped at unreadConversationLimit, and 0
+ *   without a saved profile (messaging needs one).
  */
 export type Viewer =
   | { state: "anonymous" }
   | { state: "unavailable" }
-  | { state: "verified"; displayName: string | null; avatarSeed: string; unread: number | null };
+  | { state: "verified"; displayName: string | null; avatarSeed: string; unread: number | null; messagesUnread: number | null };
 
 /**
  * Memoized per request (React cache), so the layout's header and a page that
@@ -51,7 +55,17 @@ export const loadViewer = cache(async function loadViewer(): Promise<Viewer> {
     if (error instanceof CommunityError && error.status === 401) return { state: "anonymous" };
     if (!(error instanceof CommunityError)) reportOperationalFailure("shell.notifications.failed");
   }
+  let messagesUnread: number | null = 0;
+  if (profile.displayName !== null) {
+    try {
+      messagesUnread = await countUnreadConversations(db, token);
+    } catch (error) {
+      messagesUnread = null;
+      if (error instanceof CommunityError && error.status === 401) return { state: "anonymous" };
+      if (!(error instanceof CommunityError)) reportOperationalFailure("shell.messages.failed");
+    }
+  }
   // The suggestion is an opaque, non-identifying label derived on the server;
   // it keeps the avatar color stable when the name changes.
-  return { state: "verified", displayName: profile.displayName, avatarSeed: profile.suggestion, unread };
+  return { state: "verified", displayName: profile.displayName, avatarSeed: profile.suggestion, unread, messagesUnread };
 });

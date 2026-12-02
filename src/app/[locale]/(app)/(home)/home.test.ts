@@ -17,7 +17,7 @@ vi.mock("@/app/[locale]/shell/viewer", () => ({ loadViewer: async () => mocks.vi
 vi.mock("../feed/feed-viewer", () => ({ loadFeedViewer: async () => { mocks.feedCalls++; return mocks.feed; } }));
 import Home from "./page";
 
-const verified: Viewer = { state: "verified", displayName: "Synthetic طالب", avatarSeed: "ABCDEF0123", unread: 0 };
+const verified: Viewer = { state: "verified", displayName: "Synthetic طالب", avatarSeed: "ABCDEF0123", unread: 0, messagesUnread: 0 };
 beforeEach(() => { vi.clearAllMocks(); mocks.viewer = { state: "anonymous" }; mocks.feed = { state: "failed" }; mocks.feedCalls = 0; });
 
 describe.each(["en", "ar"] as const)("%s home page", locale => {

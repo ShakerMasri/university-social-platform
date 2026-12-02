@@ -124,9 +124,14 @@ export async function seedManualFixtures(target: ManualFixtureTarget) {
     ] as const) {
       const conversationId = id(`conversation:${scenario}`), sender = actor(initiator), peer = actor(recipient);
       const [first, second] = [sender.userId, peer.userId].sort();
-      await client.query(`INSERT INTO "DirectConversation" (id,"firstId","secondId","initiatorId",state,"pendingMessages","firstBlocked","secondBlocked")
-        VALUES ($1,$2,$3,$4,$5::"DirectRequestState",$6,$7,$7)`,
-      [conversationId, first, second, sender.userId, state, state === "PENDING" ? 5 : 1, blocked]);
+      // Like the read-marker migration's backfill: lastMessageAt and both read
+      // times are the newest message's time (createdAt when there is none), so
+      // the fixtures start read.
+      const newest = count > 0 ? new Date(Date.UTC(2026, 2, 1, 0, 0, count)).toISOString() : null;
+      await client.query(`INSERT INTO "DirectConversation" (id,"firstId","secondId","initiatorId",state,"pendingMessages","firstBlocked","secondBlocked",
+        "lastMessageAt","firstReadAt","secondReadAt")
+        VALUES ($1,$2,$3,$4,$5::"DirectRequestState",$6,$7,$7,COALESCE($8::timestamptz, CURRENT_TIMESTAMP),COALESCE($8::timestamptz, CURRENT_TIMESTAMP),COALESCE($8::timestamptz, CURRENT_TIMESTAMP))`,
+      [conversationId, first, second, sender.userId, state, state === "PENDING" ? 5 : 1, blocked, newest]);
       const messageIds: string[] = [];
       for (let sequence = 1; sequence <= count; sequence++) {
         const messageId = id(`message:${scenario}:${sequence}`); messageIds.push(messageId);

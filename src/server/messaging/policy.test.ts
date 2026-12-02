@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { canAppendMessage, decideMessageRequest, messageBlockInput, messageInput, messagePair, type MessageRequest } from "./policy";
+import { canAppendMessage, conversationCursor, conversationCursorInput, decideMessageRequest, markReadInput, messageBlockInput, messageInput,
+  messagePair, type MessageRequest } from "./policy";
 
 const requestId = "aaaaaaaa-2222-3333-4444-555555555555";
 const otherId = "bbbbbbbb-2222-3333-4444-555555555555";
@@ -81,6 +82,33 @@ describe("recipient-controlled message requests", () => {
       if (state === "ACCEPTED") expect(() => decideMessageRequest(request, otherId, "reject", true)).toThrow();
       else expect(decideMessageRequest(request, otherId, "reject", true)).toBe("REJECTED");
       expect(request.state).toBe(state);
+    }
+  });
+});
+
+describe("read marks", () => {
+  it("accepts only one message id, normalized to lower case", () => {
+    expect(markReadInput({ upTo: requestId.toUpperCase() })).toEqual({ upTo: requestId });
+  });
+  it("refuses a missing or malformed id and any other field, such as a forged time or reader", () => {
+    for (const value of [{}, { upTo: "" }, { upTo: "x" }, { upTo: 1 }, { upTo: null }, { upTo: [requestId] }]) expect(() => markReadInput(value)).toThrow();
+    for (const field of ["readAt", "userId", "conversationId", "unread", "firstReadAt"]) {
+      expect(() => markReadInput({ upTo: requestId, [field]: requestId })).toThrow();
+    }
+  });
+});
+
+describe("inbox cursor", () => {
+  const time = new Date("2026-12-02T10:11:12.345Z");
+  it("round-trips the id and the millisecond time of the newest message", () => {
+    const cursor = conversationCursor(requestId.toUpperCase(), time);
+    expect(cursor).toBe(`${requestId}.${time.getTime()}`);
+    expect(conversationCursorInput(cursor)).toEqual({ id: requestId, lastMessageAt: time });
+  });
+  it("refuses a bare id, upper case, extra parts, signs, fractions and non-strings", () => {
+    for (const value of [requestId, `${requestId.toUpperCase()}.1`, `${requestId}.1.2`, `${requestId}.-1`, `${requestId}.1.5`, `${requestId}.`,
+      `${requestId}.1234567890123456`, `x.${time.getTime()}`, 1, null, undefined, [`${requestId}.1`]]) {
+      expect(() => conversationCursorInput(value)).toThrow();
     }
   });
 });

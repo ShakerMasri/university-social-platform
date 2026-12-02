@@ -4,6 +4,10 @@ export const messageBodyLimit = 4_000;
 export const messageRequestBytes = 32_768;
 export const messagePageSize = 20;
 export const pendingMessageLimit = 5;
+// The unread badge counts at most this many conversations ("99+" above 99).
+export const unreadConversationLimit = 100;
+// A read mark carries one message id; anything larger is not a read mark.
+export const markReadRequestBytes = 1_024;
 
 export type MessageRequestState = "PENDING" | "ACCEPTED" | "REJECTED";
 export type MessageRequest = {
@@ -81,4 +85,25 @@ export function messageDecisionInput(value: Record<string, unknown>) {
     throw new Error("Invalid message decision");
   }
   return value.decision;
+}
+
+export function markReadInput(value: Record<string, unknown>) {
+  if (Object.keys(value).some(key => key !== "upTo")) throw new Error("Invalid read mark");
+  return { upTo: communityId(value.upTo) };
+}
+
+// Inbox keyset cursor: the last row's conversation id and lastMessageAt in
+// epoch milliseconds (the column has millisecond precision). It only narrows
+// the caller's own participant query, so it needs no signature; the server
+// still checks that the id is one of the caller's conversations.
+export const conversationCursorPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.\d{1,15}$/;
+export function conversationCursor(id: string, lastMessageAt: Date) {
+  return `${communityId(id)}.${lastMessageAt.getTime()}`;
+}
+export function conversationCursorInput(value: unknown) {
+  if (typeof value !== "string" || !conversationCursorPattern.test(value)) throw new Error("Invalid conversation cursor");
+  const [id, time] = value.split(".");
+  const lastMessageAt = new Date(Number(time));
+  if (!Number.isFinite(lastMessageAt.getTime())) throw new Error("Invalid conversation cursor");
+  return { id: communityId(id), lastMessageAt };
 }

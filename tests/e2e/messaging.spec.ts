@@ -79,6 +79,45 @@ test("HTTP boundaries enforce authentication, exact JSON, origin, bounds and pri
     expect((await context.request.post(endpoint, { headers: { ...headers, "X-Messaging-Scope": target.directoryId }, data: input("Wrong active account") })).status()).toBe(403);
   } finally { await other.close(); await anonymous.close(); }
 });
+test("the read mark route enforces session, origin, exact JSON, size, scope and participant rules, and returns only the caller's count", async ({ context, browser }) => {
+  const other = await browser.newContext(), outsider = await browser.newContext(), anonymous = await browser.newContext();
+  try {
+    const sender = await account(context), reader = await account(other), third = await account(outsider);
+    const p = await contact(context, reader.directoryId), foreign = await contact(context, third.directoryId);
+    const endpoint = `/api/conversations/${p.conversationId}/read`, scoped = { ...headers, "X-Messaging-Scope": reader.directoryId };
+    const inbox = async () => await (await other.request.get("/api/conversations")).json() as { unread: number; items: { id: string; unread: boolean }[] };
+    expect(await inbox()).toMatchObject({ unread: 1, items: [{ id: p.conversationId, unread: true }] });
+    const refused: [BrowserContext, Record<string, string>, unknown, number][] = [
+      [anonymous, headers, { upTo: p.messageId }, 401],
+      [other, {}, { upTo: p.messageId }, 403],
+      [other, { Origin: "https://attacker.invalid" }, { upTo: p.messageId }, 403],
+      [other, { ...headers, "X-Messaging-Scope": sender.directoryId }, { upTo: p.messageId }, 403],
+      [other, scoped, { upTo: p.messageId, readAt: new Date().toISOString() }, 400],
+      [other, scoped, { upTo: p.messageId, pad: "x".repeat(1100) }, 400],
+      [other, scoped, {}, 400],
+      [other, scoped, { upTo: "not-an-id" }, 400],
+      [other, scoped, { upTo: foreign.messageId }, 404],
+      [outsider, headers, { upTo: p.messageId }, 404],
+    ];
+    for (const [client, extra, data, status] of refused) {
+      const result = await client.request.post(endpoint, { headers: extra, data });
+      expect(result.status()).toBe(status); expect(await result.json()).toEqual({ ok: false });
+    }
+    expect((await other.request.post(endpoint, { headers: { ...scoped, "Content-Type": "text/plain" }, data: JSON.stringify({ upTo: p.messageId }) })).status()).toBe(400);
+    expect(await inbox()).toMatchObject({ unread: 1, items: [{ id: p.conversationId, unread: true }] });
+    const marked = await other.request.post(endpoint, { headers: scoped, data: { upTo: p.messageId } });
+    expect(marked.status()).toBe(200); expect(marked.headers()["cache-control"]).toBe("private, no-store");
+    expect(await marked.json()).toEqual({ unread: 0 });
+    expect(await inbox()).toMatchObject({ unread: 0, items: [{ id: p.conversationId, unread: false }] });
+    // The sender never sees the reader's read state.
+    for (const path of ["/api/conversations", `/api/conversations/${p.conversationId}/messages`]) {
+      expect(JSON.stringify(await (await context.request.get(path)).json())).not.toMatch(/readAt|ReadAt|lastMessageAt/);
+    }
+    for (const query of [`?after=${p.conversationId}`, `?after=${p.conversationId}.0&after=${p.conversationId}.0`, `?after=${p.conversationId}.0&limit=1`, "?after="]) {
+      expect((await other.request.get(`/api/conversations${query}`)).status()).toBe(400);
+    }
+  } finally { await other.close(); await outsider.close(); await anonymous.close(); }
+});
 test("JSON media-type casing works across messaging and all shared-reader route families without bypassing guards", async ({ context, browser }) => {
   const other = await browser.newContext(), anonymous = await browser.newContext();
   const mixedType = "Application/JSON; CHARSET=UTF-8";
@@ -139,7 +178,7 @@ test("HTTP concurrency preserves original recipient, fifth-message bound and aut
     for (const [method, path, data] of [["get", "messages", undefined], ["post", "messages", input()], ["put", "request", { decision: "accept" }], ["put", "block", { blocked: true }]] as const) {
       expect((await outsider.request[method](`/api/conversations/${id}/${path}`, { headers, ...(data ? { data } : {}) })).status()).toBe(404);
     }
-    expect((await outsider.request.get(`/api/conversations?after=${id}`)).status()).toBe(404);
+    expect((await outsider.request.get(`/api/conversations?after=${id}.${Date.now()}`)).status()).toBe(404);
     expect((await recipient.request.put(`/api/conversations/${id}/request`, { headers, data: { decision: "accept" } })).status()).toBe(200);
     expect((await recipient.request.post(`/api/conversations/${id}/messages`, { headers, data: input() })).status()).toBe(200);
   } finally { await other.close(); await outsider.close(); }

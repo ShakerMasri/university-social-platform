@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { Client } from "pg";
 import { createLocalDatabase } from "../../src/server/database/client";
 import { digest, newToken } from "../../src/server/identity/policy";
-import { blockConversation, contactPerson, decideConversation, listConversations, readMessages, sendMessage } from "../../src/server/messaging/service";
+import { blockConversation, contactPerson, countUnreadConversations, decideConversation, listConversations, markConversationRead, readMessages, sendMessage } from "../../src/server/messaging/service";
 import { messagePair } from "../../src/server/messaging/policy";
 import { assertDatabaseIdentity, databaseUrl, readManifest } from "../../tools/database/targets";
 
@@ -169,7 +169,8 @@ describe("M4 local direct messaging on PostgreSQL", () => {
     expect(first.next).toBe(first.items[0].id);
     expect(Object.keys(first.items[0]).sort()).toEqual(["body", "createdAt", "id", "mine"]);
     await deny(readMessages(db, p.b.token, p.conversationId, other.messageId), 404);
-    await deny(listConversations(db, p.b.token, other.conversationId), 404);
+    await deny(listConversations(db, p.b.token, `${other.conversationId}.${Date.now()}`), 404);
+    await expect(listConversations(db, p.b.token, other.conversationId)).rejects.toThrow("Invalid conversation cursor");
     const connection = await createLocalDatabase(databaseUrl(manifest, name!, "runtime"));
     try { expect((await readMessages(connection, p.b.token, p.conversationId)).items).toEqual(first.items); }
     finally { await connection.$disconnect(); }
@@ -194,7 +195,9 @@ describe("M4 local direct messaging on PostgreSQL", () => {
     }
     const first = await listConversations(db, owner.token); expect(first.items).toHaveLength(20); expect(first.next).toBeTruthy();
     const second = await listConversations(db, owner.token, first.next); expect(second.items).toHaveLength(1); expect(second.next).toBeNull();
-    expect([...first.items, ...second.items].map(row => row.id)).toEqual(ids.sort());
+    // Newest activity first (each contact is a newer database time; ties by id).
+    const expected = (await migration.query<{ id: string }>('SELECT id FROM "DirectConversation" WHERE "firstId"=$1 OR "secondId"=$1 ORDER BY "lastMessageAt" DESC, id DESC', [owner.id])).rows.map(row => row.id);
+    expect([...first.items, ...second.items].map(row => row.id)).toEqual(expected); expect([...expected].sort()).toEqual(ids.sort());
     const outsider = await actor(); await deny(listConversations(db, outsider.token, first.next), 404);
   });
   it("keeps independently durable contact/send/read/decision/block budgets, including rejected attempts", async () => {
@@ -253,7 +256,7 @@ describe("M4 local direct messaging on PostgreSQL", () => {
       expect((await db.identityRateLimit.findUniqueOrThrow({ where: { keyDigest: digest(`m4-message-send:${a.id}`) } })).hits).toBe(1);
     } finally { await lock.query("ROLLBACK"); await lock.end(); await attempt; }
   });
-  for (const operation of ["send", "accept", "block", "read"] as const) it(`denies queued ${operation} after actor expiry and preserves prior correspondence`, async () => {
+  for (const operation of ["send", "accept", "block", "read", "mark"] as const) it(`denies queued ${operation} after actor expiry and preserves prior correspondence`, async () => {
     const p = await pair(), user = operation === "send" || operation === "read" ? p.a : p.b;
     const lock = await pairBlocker(p.a.id, p.b.id);
     await migration.query('UPDATE "Session" SET "expiresAt"=clock_timestamp()+interval \'1 second\' WHERE "tokenDigest"=$1', [digest(user.token)]);
@@ -261,6 +264,7 @@ describe("M4 local direct messaging on PostgreSQL", () => {
     const attempt = settled<unknown>(operation === "send" ? sendMessage(db, user.token, p.conversationId, input())
       : operation === "accept" ? decideConversation(db, user.token, p.conversationId, "accept")
       : operation === "block" ? blockConversation(db, user.token, p.conversationId, { blocked: true })
+      : operation === "mark" ? markConversationRead(db, user.token, p.conversationId, { upTo: p.messageId })
       : readMessages(db, user.token, p.conversationId));
     try {
       await waitForQueue(lock);
@@ -297,11 +301,11 @@ describe("M4 local direct messaging on PostgreSQL", () => {
   });
   it("enforces canonical uniqueness, restrictive history FKs, text bounds and narrow runtime grants", async () => {
     const p = await pair(), row = await db.directConversation.findUniqueOrThrow({ where: { id: p.conversationId } });
-    await expect(db.directConversation.create({ data: { firstId: row.secondId, secondId: row.firstId, initiatorId: p.a.id, pendingMessages: 1 } })).rejects.toThrow();
-    await expect(db.directConversation.create({ data: { firstId: row.firstId, secondId: row.secondId, initiatorId: p.a.id, pendingMessages: 1 } })).rejects.toThrow();
+    await expect(db.directConversation.create({ data: { firstId: row.secondId, secondId: row.firstId, initiatorId: p.a.id, pendingMessages: 1, lastMessageAt: new Date() } })).rejects.toThrow();
+    await expect(db.directConversation.create({ data: { firstId: row.firstId, secondId: row.secondId, initiatorId: p.a.id, pendingMessages: 1, lastMessageAt: new Date() } })).rejects.toThrow();
     await expect(db.directMessage.create({ data: { conversationId: p.conversationId, senderId: p.a.id, submissionKey: digest(newToken()), body: " " } })).rejects.toThrow();
     await expect(db.directMessage.create({ data: { conversationId: p.conversationId, senderId: p.a.id, submissionKey: digest(newToken()), body: "a".repeat(4001) } })).rejects.toThrow();
-    for (const sql of ['DELETE FROM "DirectMessage"', 'UPDATE "DirectMessage" SET body=\'changed\'', 'DELETE FROM "DirectConversation"', 'UPDATE "DirectConversation" SET "initiatorId"=$1']) await expect(db.$executeRawUnsafe(sql, ...(sql.includes("$1") ? [p.b.id] : []))).rejects.toThrow();
+    for (const sql of ['DELETE FROM "DirectMessage"', 'UPDATE "DirectMessage" SET body=\'changed\'', 'DELETE FROM "DirectConversation"', 'UPDATE "DirectConversation" SET "initiatorId"=$1', 'UPDATE "DirectConversation" SET "createdAt"=now()', 'UPDATE "DirectMessage" SET "createdAt"=now()']) await expect(db.$executeRawUnsafe(sql, ...(sql.includes("$1") ? [p.b.id] : []))).rejects.toThrow();
     await expect(migration.query('DELETE FROM "DirectConversation" WHERE id=$1', [p.conversationId])).rejects.toMatchObject({ code: "23001" });
     await expect(migration.query('DELETE FROM "User" WHERE id=$1', [p.a.id])).rejects.toMatchObject({ code: "23001" });
   });
@@ -320,6 +324,183 @@ describe("M4 local direct messaging on PostgreSQL", () => {
       const before = await snapshot(); await client.query(readFileSync(`prisma/migrations/${version}/migration.sql`, "utf8"));
       expect(await snapshot()).toEqual(before);
       expect((await client.query('SELECT count(*)::integer AS count FROM "DirectMessage"')).rows[0].count).toBe(0);
+      // Stage 5 read markers: existing conversations start read up to their
+      // newest message (no surprise badges); one without messages uses its own time.
+      const peer = randomUUID(), talked = randomUUID(), silent = randomUUID(), pairIds = messagePair(user, peer);
+      for (const [id, email] of [[peer, "peer@university.test"], [silent, "third@university.test"]]) {
+        await client.query('INSERT INTO "User" (id,email,"emailKey","updatedAt") VALUES ($1,$2,$2,now())', [id, email]);
+      }
+      const silentPair = messagePair(user, silent), silentId = randomUUID();
+      for (const [id, ids, pending, at] of [[talked, pairIds, 2, "2026-01-01T00:00:00Z"], [silentId, silentPair, 1, "2026-01-02T00:00:00Z"]] as const) {
+        await client.query('INSERT INTO "DirectConversation" (id,"firstId","secondId","initiatorId","pendingMessages","createdAt") VALUES ($1,$2,$3,$4,$5,$6)',
+          [id, ids.firstId, ids.secondId, user, pending, at]);
+      }
+      for (const [at, sender] of [["2026-01-01T00:00:01Z", user], ["2026-01-01T00:00:05Z", peer]]) {
+        await client.query('INSERT INTO "DirectMessage" (id,"conversationId","senderId","submissionKey",body,"createdAt") VALUES ($1,$2,$3,$4,$5,$6)',
+          [randomUUID(), talked, sender, digest(randomUUID()), "Kept", at]);
+      }
+      const markersVersion = "20261202000000_m6_message_read_markers";
+      for (const file of readdirSync("prisma/migrations").filter(file => /^\d/.test(file) && file > version && file <= markersVersion).sort()) {
+        await client.query(readFileSync(`prisma/migrations/${file}/migration.sql`, "utf8"));
+      }
+      const rows = (await client.query<{ id: string; lastMessageAt: Date; firstReadAt: Date; secondReadAt: Date }>('SELECT id,"lastMessageAt","firstReadAt","secondReadAt" FROM "DirectConversation"')).rows;
+      const byId = new Map(rows.map(row => [row.id, row]));
+      for (const [id, at] of [[talked, "2026-01-01T00:00:05.000Z"], [silentId, "2026-01-02T00:00:00.000Z"]]) {
+        const row = byId.get(id)!;
+        expect([row.lastMessageAt, row.firstReadAt, row.secondReadAt].map(value => value.toISOString())).toEqual([at, at, at]);
+      }
+      expect((await client.query('SELECT count(*)::integer AS count FROM "DirectMessage"')).rows[0].count).toBe(2);
     } finally { await client.end(); }
+  });
+});
+
+describe("Stage 5 read markers, unread count and inbox order (plan C6)", () => {
+  type MarkerRow = { firstId: string; lastMessageAt: Date; firstReadAt: Date | null; secondReadAt: Date | null };
+  const markers = async (id: string) => (await migration.query<MarkerRow>('SELECT "firstId","lastMessageAt","firstReadAt","secondReadAt" FROM "DirectConversation" WHERE id=$1', [id])).rows[0];
+  const readTime = (row: MarkerRow, userId: string) => row.firstId === userId ? row.firstReadAt : row.secondReadAt;
+  const messageTime = async (id: string) => (await migration.query<{ createdAt: Date }>('SELECT "createdAt" FROM "DirectMessage" WHERE id=$1', [id])).rows[0].createdAt;
+  const listedUnread = async (token: string) => (await listConversations(db, token)).items.map(item => item.unread);
+
+  it("stamps lastMessageAt and the sender's own read time with the message's database time", async () => {
+    const p = await pair(), first = await markers(p.conversationId), firstTime = await messageTime(p.messageId);
+    expect(first.lastMessageAt).toEqual(firstTime);
+    expect(readTime(first, p.a.id)).toEqual(firstTime); expect(readTime(first, p.b.id)).toBeNull();
+    const second = await sendMessage(db, p.a.token, p.conversationId, input("Second"));
+    const after = await markers(p.conversationId), secondTime = await messageTime(second.messageId);
+    expect(after.lastMessageAt).toEqual(secondTime); expect(readTime(after, p.a.id)).toEqual(secondTime); expect(readTime(after, p.b.id)).toBeNull();
+  });
+  it("counts an incoming request as unread until opened, never the sender's own messages", async () => {
+    const p = await pair();
+    expect(await countUnreadConversations(db, p.a.token)).toBe(0); expect(await listedUnread(p.a.token)).toEqual([false]);
+    expect(await countUnreadConversations(db, p.b.token)).toBe(1); expect(await listedUnread(p.b.token)).toEqual([true]);
+    expect((await listConversations(db, p.b.token)).unread).toBe(1);
+    expect(await markConversationRead(db, p.b.token, p.conversationId, { upTo: p.messageId })).toEqual({ unread: 0 });
+    expect(await listedUnread(p.b.token)).toEqual([false]);
+    expect((await db.directConversation.findUniqueOrThrow({ where: { id: p.conversationId } })).state).toBe("PENDING");
+  });
+  it("keeps my reply read for me and makes it unread for the other person, who never sees my read state", async () => {
+    const p = await pair();
+    await decideConversation(db, p.b.token, p.conversationId, "accept");
+    await markConversationRead(db, p.b.token, p.conversationId, { upTo: p.messageId });
+    await sendMessage(db, p.b.token, p.conversationId, input("Reply ردّ"));
+    expect(await countUnreadConversations(db, p.b.token)).toBe(0); expect(await listedUnread(p.b.token)).toEqual([false]);
+    expect(await countUnreadConversations(db, p.a.token)).toBe(1); expect(await listedUnread(p.a.token)).toEqual([true]);
+    for (const response of [await listConversations(db, p.a.token), await readMessages(db, p.a.token, p.conversationId),
+      await listConversations(db, p.b.token), await readMessages(db, p.b.token, p.conversationId)]) {
+      expect(JSON.stringify(response)).not.toMatch(/readAt|ReadAt|lastMessageAt/);
+    }
+  });
+  it("marks only up to a message of this conversation; foreign, unknown, outsider, signed-out, profileless and forged calls change nothing", async () => {
+    const p = await pair(), q = await pair(), outsider = await actor(), profileless = await actor(false);
+    const before = await db.directConversation.findUniqueOrThrow({ where: { id: p.conversationId } });
+    await deny(markConversationRead(db, p.b.token, p.conversationId, { upTo: q.messageId }), 404);
+    await deny(markConversationRead(db, p.b.token, p.conversationId, { upTo: randomUUID() }), 404);
+    await deny(markConversationRead(db, p.b.token, randomUUID(), { upTo: p.messageId }), 404);
+    await deny(markConversationRead(db, outsider.token, p.conversationId, { upTo: p.messageId }), 404);
+    await deny(markConversationRead(db, q.b.token, p.conversationId, { upTo: p.messageId }), 404);
+    await deny(markConversationRead(db, newToken(), p.conversationId, { upTo: p.messageId }), 401);
+    await deny(markConversationRead(db, profileless.token, p.conversationId, { upTo: p.messageId }), 403);
+    for (const forged of [{ upTo: p.messageId, readAt: new Date().toISOString() }, { upTo: p.messageId, userId: p.a.id }, {}]) {
+      await expect(markConversationRead(db, p.b.token, p.conversationId, forged)).rejects.toThrow();
+    }
+    expect(await db.directConversation.findUniqueOrThrow({ where: { id: p.conversationId } })).toEqual(before);
+    expect(await countUnreadConversations(db, p.b.token)).toBe(1);
+  });
+  it("never moves a read time backwards under concurrent or out-of-order marks, and changes nothing else", async () => {
+    const p = await pair();
+    await decideConversation(db, p.b.token, p.conversationId, "accept");
+    const ids = [p.messageId];
+    for (let i = 0; i < 3; i++) ids.push((await sendMessage(db, p.a.token, p.conversationId, input(`Message ${i}`))).messageId);
+    const before = await db.directConversation.findUniqueOrThrow({ where: { id: p.conversationId } });
+    const other = await secondSession(p.b);
+    const outcomes = await Promise.all([ids[3], ids[0], ids[1], ids[3], ids[2]].map((upTo, index) =>
+      settled(markConversationRead(db, index % 2 ? other : p.b.token, p.conversationId, { upTo }))));
+    expect(outcomes.map(row => row.status)).toEqual([200, 200, 200, 200, 200]);
+    const newest = await messageTime(ids[3]);
+    expect(readTime(await markers(p.conversationId), p.b.id)).toEqual(newest);
+    await markConversationRead(db, p.b.token, p.conversationId, { upTo: ids[0] });
+    const after = await db.directConversation.findUniqueOrThrow({ where: { id: p.conversationId } });
+    const own = before.firstId === p.b.id ? "firstReadAt" : "secondReadAt";
+    expect(after).toEqual({ ...before, [own]: newest });
+    expect(await db.directMessage.count({ where: { conversationId: p.conversationId } })).toBe(4);
+  });
+  it("leaves out rejected conversations and a block by either person for both people, and counts unavailable peers", async () => {
+    const p = await pair();
+    await blockConversation(db, p.a.token, p.conversationId, { blocked: true });
+    expect(await countUnreadConversations(db, p.b.token)).toBe(0); expect(await listedUnread(p.b.token)).toEqual([false]);
+    await blockConversation(db, p.a.token, p.conversationId, { blocked: false });
+    expect(await countUnreadConversations(db, p.b.token)).toBe(1);
+    await blockConversation(db, p.b.token, p.conversationId, { blocked: true });
+    expect(await countUnreadConversations(db, p.b.token)).toBe(0); expect(await countUnreadConversations(db, p.a.token)).toBe(0);
+    expect((await readMessages(db, p.b.token, p.conversationId)).items).toHaveLength(1);
+    await blockConversation(db, p.b.token, p.conversationId, { blocked: false });
+    await decideConversation(db, p.b.token, p.conversationId, "reject");
+    expect(await countUnreadConversations(db, p.b.token)).toBe(0); expect(await listedUnread(p.b.token)).toEqual([false]);
+    const q = await pair();
+    await migration.query('UPDATE "User" SET "emailVerifiedAt"=NULL WHERE id=$1', [q.a.id]);
+    expect(await countUnreadConversations(db, q.b.token)).toBe(1);
+    const listed = (await listConversations(db, q.b.token)).items[0];
+    expect(listed).toMatchObject({ id: q.conversationId, peer: null, unread: true });
+  });
+  it("lists newest activity first, pages by (lastMessageAt, id) without repeats after new activity, and counts exactly the dotted rows", async () => {
+    const owner = await actor(), ids: string[] = [];
+    for (let i = 0; i < 21; i++) {
+      const peer = await actor();
+      ids.push((await contactPerson(db, peer.token, owner.directoryId, input())).conversationId);
+      if (i % 3 === 0) await markConversationRead(db, owner.token, ids[i], { upTo: (await readMessages(db, peer.token, ids[i])).items[0].id });
+    }
+    const expected = (await migration.query<{ id: string }>('SELECT id FROM "DirectConversation" WHERE $1 IN ("firstId","secondId") ORDER BY "lastMessageAt" DESC, id DESC', [owner.id])).rows.map(row => row.id);
+    const first = await listConversations(db, owner.token);
+    expect(first.items.map(row => row.id)).toEqual(expected.slice(0, 20)); expect(first.next).toBeTruthy();
+    // A row on the first page gets a new message: it moves to the top, and the
+    // next page still continues after the old cursor, with no repeat.
+    const moved = first.items[19].id, sender = await migration.query<{ initiatorId: string }>('SELECT "initiatorId" FROM "DirectConversation" WHERE id=$1', [moved]);
+    const senderToken = newToken();
+    await db.session.create({ data: { userId: sender.rows[0].initiatorId, tokenDigest: digest(senderToken), expiresAt: new Date(Date.now() + 86400000) } });
+    await sendMessage(db, senderToken, moved, input("Moves this conversation up"));
+    const second = await listConversations(db, owner.token, first.next);
+    expect(second.items.map(row => row.id)).toEqual([expected[20]]); expect(second.next).toBeNull();
+    const again = await listConversations(db, owner.token);
+    expect(again.items[0].id).toBe(moved);
+    const dotted = [...again.items, ...(await listConversations(db, owner.token, again.next)).items].filter(row => row.unread).length;
+    expect(dotted).toBe(await countUnreadConversations(db, owner.token)); expect(again.unread).toBe(dotted);
+    // Read rows stay read unless they are the moved one, which has a newer message.
+    expect(dotted).toBe(21 - ids.filter((id, i) => i % 3 === 0 && id !== moved).length);
+    const outsider = await actor(); await deny(listConversations(db, outsider.token, first.next), 404);
+  });
+  it("caps the unread count at 100", async () => {
+    const owner = await actor();
+    for (let i = 0; i < 101; i++) {
+      const peer = await actor(), p = messagePair(owner.id, peer.id);
+      await migration.query('INSERT INTO "DirectConversation" (id,"firstId","secondId","initiatorId","pendingMessages","lastMessageAt") VALUES ($1,$2,$3,$4,1,clock_timestamp())',
+        [randomUUID(), p.firstId, p.secondId, peer.id]);
+    }
+    expect(await countUnreadConversations(db, owner.token)).toBe(100);
+    expect((await listConversations(db, owner.token)).unread).toBe(100);
+  });
+  it("keeps my own reply read for me after a database clock step back", async () => {
+    const p = await pair();
+    // The replying person has not marked anything read yet (no read time).
+    await decideConversation(db, p.b.token, p.conversationId, "accept");
+    // Model a clock that was ahead for the first message and then stepped back:
+    // the stored times sit one minute in the future, so the reply's clock
+    // reading is earlier than lastMessageAt (which keeps the later time).
+    await migration.query('UPDATE "DirectMessage" SET "createdAt"="createdAt"+interval \'1 minute\' WHERE id=$1', [p.messageId]);
+    await migration.query(`UPDATE "DirectConversation" SET "lastMessageAt"="lastMessageAt"+interval '1 minute',
+      "firstReadAt"="firstReadAt"+interval '1 minute', "secondReadAt"="secondReadAt"+interval '1 minute' WHERE id=$1`, [p.conversationId]);
+    const ahead = (await markers(p.conversationId)).lastMessageAt;
+    const reply = await sendMessage(db, p.b.token, p.conversationId, input("Reply after a clock step"));
+    expect((await messageTime(reply.messageId)).getTime()).toBeLessThan(ahead.getTime());
+    const after = await markers(p.conversationId);
+    expect(after.lastMessageAt).toEqual(ahead);
+    expect(readTime(after, p.b.id)).toEqual(ahead);
+    expect(await countUnreadConversations(db, p.b.token)).toBe(0);
+  });
+  it("keeps the read-mark budget separate from reading history", async () => {
+    const p = await pair();
+    for (let i = 0; i < 30; i++) await markConversationRead(db, p.b.token, p.conversationId, { upTo: p.messageId });
+    await deny(markConversationRead(db, p.b.token, p.conversationId, { upTo: p.messageId }), 429);
+    expect((await db.identityRateLimit.findUniqueOrThrow({ where: { keyDigest: digest(`m4-message-mark-read:${p.b.id}`) } })).hits).toBe(30);
+    expect((await readMessages(db, p.b.token, p.conversationId)).items).toHaveLength(1);
   });
 });

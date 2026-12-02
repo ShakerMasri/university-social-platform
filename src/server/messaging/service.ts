@@ -1,11 +1,12 @@
 import "server-only";
 import type { DirectConversation, Prisma, PrismaClient } from "../../generated/prisma/client.ts";
 import { communityId } from "../communities/policy.ts";
-import { reserveAttempt } from "../communities/service.ts";
+import { authorized, reserveAttempt } from "../communities/service.ts";
 import { sessionInTransaction } from "../identity/service.ts";
 import { digest, tokenValid } from "../identity/policy.ts";
 import { lockDirectoryProfile } from "../profiles/locking.ts";
-import { canAppendMessage, decideMessageRequest, messageBlockInput, messageInput, messagePageSize, messagePair, pendingMessageLimit } from "./policy.ts";
+import { canAppendMessage, conversationCursor, conversationCursorInput, decideMessageRequest, markReadInput, messageBlockInput, messageInput,
+  messagePageSize, messagePair, pendingMessageLimit, unreadConversationLimit } from "./policy.ts";
 
 type Transaction = Prisma.TransactionClient;
 type Target = { directoryId: string } | { conversationId: string };
@@ -42,6 +43,31 @@ async function pairLock(tx: Transaction, firstId: string, secondId: string) {
   // serialize unrelated pairs. Every pair read/mutation uses this same lock.
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`direct-pair:${firstId}:${secondId}`}::text, 0))::text`;
 }
+// The one unread rule (plan C6), used by the badge count and the inbox rows,
+// over exactly the inbox's rows (every conversation I take part in, including
+// those whose peer is unavailable). Unread: the newest message is later than my
+// read marker, both database-clock times; append() moves the sender's marker
+// with each send, so my own messages never count. Rejected conversations and a
+// block by either person never count, for both people.
+function unreadWhere(tx: Transaction, actorId: string): Prisma.DirectConversationWhereInput {
+  const fields = tx.directConversation.fields;
+  return { state: { not: "REJECTED" }, firstBlocked: false, secondBlocked: false, OR: [
+    { firstId: actorId, OR: [{ firstReadAt: null }, { lastMessageAt: { gt: fields.firstReadAt } }] },
+    { secondId: actorId, OR: [{ secondReadAt: null }, { lastMessageAt: { gt: fields.secondReadAt } }] },
+  ] };
+}
+const participantWhere = (actorId: string): Prisma.DirectConversationWhereInput => ({ OR: [{ firstId: actorId }, { secondId: actorId }] });
+function countUnread(tx: Transaction, actorId: string) {
+  return tx.directConversation.count({ where: { AND: [participantWhere(actorId), unreadWhere(tx, actorId)] }, take: unreadConversationLimit });
+}
+// The caller's own marker only, never moved backwards (GREATEST). Callers hold
+// the pair lock and pass the row they read under it.
+async function moveReadMarker(tx: Transaction, row: DirectConversation, actorId: string, time: Date) {
+  const first = row.firstId === actorId, current = first ? row.firstReadAt : row.secondReadAt;
+  if (current && current >= time) return;
+  await tx.directConversation.update({ where: { id: row.id }, data: first ? { firstReadAt: time } : { secondReadAt: time } });
+}
+
 async function verifiedProfiles(tx: Transaction, firstId: string, secondId: string) {
   for (const id of [firstId, secondId]) await lockDirectoryProfile(tx, id);
   const accounts = await tx.user.findMany({ where: { id: { in: [firstId, secondId] }, emailVerifiedAt: { not: null }, profile: { isNot: null } }, select: { id: true } });
@@ -81,7 +107,12 @@ async function append(tx: Transaction, actorId: string, pair: { firstId: string;
   row: DirectConversation | null, input: ReturnType<typeof messageInput>) {
   await verifiedProfiles(tx, pair.firstId, pair.secondId);
   if (row && (isBlocked(row) || row.state === "REJECTED" || (row.state === "PENDING" && row.initiatorId !== actorId))) throw new MessagingError(403);
-  const conversation = row ?? await tx.directConversation.create({ data: { ...pair, initiatorId: actorId, pendingMessages: 1 } });
+  // One database-clock reading for the message and the conversation's
+  // lastMessageAt, written in this transaction (the one-clock rule).
+  const now = await clock(tx);
+  // Sending also marks the conversation read for the sender, at the same time.
+  const conversation = row ?? await tx.directConversation.create({ data: { ...pair, initiatorId: actorId, pendingMessages: 1, lastMessageAt: now,
+    ...(pair.firstId === actorId ? { firstReadAt: now } : { secondReadAt: now }) } });
   const submissionKey = digest(`m4-message:${conversation.id}:${actorId}:${input.requestId}`);
   // Live account/session/block/request authorization precedes retry lookup;
   // the pending cap applies only to new writes, including concurrent fifths.
@@ -92,8 +123,20 @@ async function append(tx: Transaction, actorId: string, pair: { firstId: string;
   }
   if (row && !canAppendMessage(row, actorId, false)) throw new MessagingError(403);
   const message = await tx.directMessage.create({ data: { conversationId: conversation.id, senderId: actorId,
-    submissionKey, body: input.body, createdAt: await clock(tx) }, select: { id: true } });
-  if (row?.state === "PENDING") await tx.directConversation.update({ where: { id: row.id }, data: { pendingMessages: { increment: 1 } } });
+    submissionKey, body: input.body, createdAt: now }, select: { id: true } });
+  if (row) {
+    // GREATEST for both: a clock step backwards never moves the inbox order
+    // or a read marker back. The sender's read time is at least the new
+    // lastMessageAt, so after a step back their own send cannot leave the
+    // conversation unread for them (lastMessageAt > readAt).
+    const lastMessageAt = now > row.lastMessageAt ? now : row.lastMessageAt;
+    const marker = row.firstId === actorId ? row.firstReadAt : row.secondReadAt;
+    const readAt = marker && marker > lastMessageAt ? marker : lastMessageAt;
+    await tx.directConversation.update({ where: { id: row.id }, data: {
+      lastMessageAt,
+      ...(row.firstId === actorId ? { firstReadAt: readAt } : { secondReadAt: readAt }),
+      ...(row.state === "PENDING" ? { pendingMessages: { increment: 1 } } : {}) } });
+  }
   return { conversationId: conversation.id, messageId: message.id };
 }
 
@@ -132,6 +175,32 @@ export async function blockConversation(db: PrismaClient, token: unknown, conver
   });
 }
 
+// Every read mark from a reader goes through here (a later push signal hooks
+// in here and in append()). Moves the caller's own read time up to one message
+// of this conversation, for any current participant with a live verified
+// session and profile, including blocked and rejected conversations whose
+// history stays readable. Never changes request state, blocks or delivery.
+// Returns the caller's new unread count.
+export async function markConversationRead(db: PrismaClient, token: unknown, conversationValue: unknown, value: Record<string, unknown>) {
+  const conversationId = communityId(conversationValue), { upTo } = markReadInput(value);
+  await reserveAttempt(db, token, "m4-message-mark-read", true);
+  return withPair(db, token, { conversationId }, async (tx, actor, _pair, row) => {
+    if (!row) throw unavailable();
+    const message = await tx.directMessage.findFirst({ where: { id: upTo, conversationId }, select: { createdAt: true } });
+    if (!message) throw unavailable();
+    await moveReadMarker(tx, row, actor, message.createdAt);
+    return { unread: await countUnread(tx, actor) };
+  });
+}
+// For the header badge: no budget, like the notification count. Same 4-second
+// statement limit as the other messaging transactions.
+export function countUnreadConversations(db: PrismaClient, token: unknown) {
+  return authorized(db, token, async (tx, actorId) => {
+    await tx.$queryRaw`SELECT set_config('statement_timeout', '4000', true)`;
+    return countUnread(tx, actorId);
+  }, true);
+}
+
 const peerSelect = { emailVerifiedAt: true, profile: { select: { displayName: true, directoryId: true } } } satisfies Prisma.UserSelect;
 type Peer = { emailVerifiedAt: Date | null; profile: { displayName: string; directoryId: string } | null };
 function conversationProjection(row: DirectConversation, actor: string, peer: Peer) {
@@ -168,29 +237,40 @@ export async function readMessages(db: PrismaClient, token: unknown, conversatio
   });
 }
 export async function listConversations(db: PrismaClient, token: unknown, cursor?: unknown) {
-  const after = cursor === undefined ? undefined : communityId(cursor);
+  const after = cursor === undefined ? undefined : conversationCursorInput(cursor);
   await reserveAttempt(db, token, "m4-message-read", true);
   return db.$transaction(async tx => {
     await tx.$queryRaw`SELECT set_config('statement_timeout', '4000', true)`;
     const actor = await sessionCandidate(tx, token);
-    const participant = { OR: [{ firstId: actor }, { secondId: actor }] };
+    const participant = participantWhere(actor);
+    // Newest activity first. The cursor keeps the values that ended the last
+    // page, so later activity never repeats a row on the next page.
+    const order: Prisma.DirectConversationOrderByWithRelationInput[] = [{ lastMessageAt: "desc" }, { id: "desc" }];
+    const keyset: Prisma.DirectConversationWhereInput = after ? { OR: [{ lastMessageAt: { lt: after.lastMessageAt } },
+      { lastMessageAt: after.lastMessageAt, id: { lt: after.id } }] } : {};
     // Lock the bounded candidate accounts in the same global order as pair
     // operations, before the session. Labels must not outlive a peer's verified
     // profile while this response is being constructed.
-    const candidates = await tx.directConversation.findMany({ where: { ...participant, ...(after ? { id: { gt: after } } : {}) },
-      orderBy: { id: "asc" }, take: messagePageSize + 1, select: { id: true, firstId: true, secondId: true } });
+    const candidates = await tx.directConversation.findMany({ where: { AND: [participant, keyset] },
+      orderBy: order, take: messagePageSize + 1, select: { id: true, firstId: true, secondId: true, lastMessageAt: true } });
     const accounts = [...new Set([actor, ...candidates.flatMap(row => [row.firstId, row.secondId])])].sort();
     for (const id of accounts) await lockAccount(tx, id);
     await liveActor(tx, token);
     for (const id of accounts) await lockDirectoryProfile(tx, id);
-    if (after && !await tx.directConversation.findFirst({ where: { id: after, ...participant }, select: { id: true } })) throw unavailable();
-    // Stable ID order avoids activity reordering between pages. No message
-    // previews, private email, internal account IDs or unbounded counts.
-    const rows = await tx.directConversation.findMany({ where: { ...participant, id: { in: candidates.map(row => row.id) } },
-      orderBy: { id: "asc" }, take: messagePageSize + 1, include: { first: { select: peerSelect }, second: { select: peerSelect } } });
-    const items = rows.slice(0, messagePageSize).map(row => conversationProjection(row, actor, row.firstId === actor ? row.second : row.first));
+    if (after && !await tx.directConversation.findFirst({ where: { AND: [{ id: after.id }, participant] }, select: { id: true } })) throw unavailable();
+    // No message previews, private email, internal account IDs or unbounded counts.
+    const pageIds = candidates.slice(0, messagePageSize).map(row => row.id);
+    const rows = await tx.directConversation.findMany({ where: { AND: [participant, { id: { in: pageIds } }] },
+      orderBy: order, include: { first: { select: peerSelect }, second: { select: peerSelect } } });
+    // Row dots and the count use the same rule (unreadWhere) over the same rows.
+    const unreadIds = new Set((await tx.directConversation.findMany({ where: { AND: [participant, unreadWhere(tx, actor), { id: { in: pageIds } }] },
+      select: { id: true } })).map(row => row.id));
+    const items = rows.map(row => ({ ...conversationProjection(row, actor, row.firstId === actor ? row.second : row.first), unread: unreadIds.has(row.id) }));
+    const unread = await countUnread(tx, actor);
     const profile = await tx.profile.findUniqueOrThrow({ where: { userId: actor }, select: { directoryId: true } });
     await liveActor(tx, token);
-    return { items, next: rows.length > messagePageSize ? items.at(-1)!.id : null, scope: profile.directoryId };
+    // The cursor comes from the candidate read that defined this page.
+    const last = candidates[messagePageSize - 1];
+    return { items, unread, next: candidates.length > messagePageSize ? conversationCursor(last.id, last.lastMessageAt) : null, scope: profile.directoryId };
   });
 }

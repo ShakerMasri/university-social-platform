@@ -1,5 +1,5 @@
 import { communityId } from "@/server/communities/policy";
-import { messageBodyLimit, messagePageSize, pendingMessageLimit } from "@/server/messaging/policy";
+import { conversationCursorPattern, messageBodyLimit, messagePageSize, pendingMessageLimit } from "@/server/messaging/policy";
 export type Conversation = {
   id: string; state: "PENDING" | "ACCEPTED" | "REJECTED"; initiatedByMe: boolean;
   peer: { directoryId: string; displayName: string } | null;
@@ -24,13 +24,18 @@ function conversation(value: unknown): Conversation {
     blockedByMe: row.blockedByMe as boolean, contactBlocked: row.contactBlocked as boolean, pendingRemaining: row.pendingRemaining as number,
     canSend: row.canSend as boolean, canAccept: row.canAccept as boolean, canReject: row.canReject as boolean };
 }
-function page(value: unknown) {
+function page(value: unknown, next: (value: unknown) => string = communityId) {
   const row = record(value);
   if (!Array.isArray(row.items) || row.items.length > messagePageSize) throw new Error("Invalid messaging page");
-  return { row, items: row.items as unknown[], scope: communityId(row.scope), next: row.next === null ? null : communityId(row.next) };
+  return { row, items: row.items as unknown[], scope: communityId(row.scope), next: row.next === null ? null : next(row.next) };
+}
+// The inbox cursor is opaque here: the server builds and checks it.
+function inboxCursor(value: unknown) {
+  if (typeof value !== "string" || !conversationCursorPattern.test(value)) throw new Error("Invalid conversation cursor");
+  return value;
 }
 export function conversationPage(value: unknown): ConversationPage {
-  const parsed = page(value);
+  const parsed = page(value, inboxCursor);
   return { scope: parsed.scope, next: parsed.next, items: parsed.items.map(conversation) };
 }
 export function historyPage(value: unknown): History {

@@ -19,6 +19,7 @@ export type OperationalEvent =
   | "messaging.page.failed"
   | "shell.viewer.failed"
   | "shell.notifications.failed"
+  | "shell.messages.failed"
   | "search.page.failed"
   | "communities.page.failed"
   | "community.page.failed";

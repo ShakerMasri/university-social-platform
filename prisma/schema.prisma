@@ -274,14 +274,19 @@ model DirectConversation {
   firstBlocked Boolean @default(false)
   secondBlocked Boolean @default(false)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
+  /// Database-clock time of the newest message; set only by messaging/service.ts -> append().
+  lastMessageAt DateTime @db.Timestamptz(3)
+  /// Each participant's own read marker (plan C6); set only by append() (the sender's own marker) and markConversationRead(). Never shown to the other participant.
+  firstReadAt DateTime? @db.Timestamptz(3)
+  secondReadAt DateTime? @db.Timestamptz(3)
   first User @relation("DirectFirst", fields: [firstId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   second User @relation("DirectSecond", fields: [secondId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   initiator User @relation("DirectInitiator", fields: [initiatorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   messages DirectMessage[]
 
   @@unique([firstId, secondId])
-  @@index([firstId, id])
-  @@index([secondId, id])
+  @@index([firstId, lastMessageAt(sort: Desc), id(sort: Desc)])
+  @@index([secondId, lastMessageAt(sort: Desc), id(sort: Desc)])
 }
 
 model DirectMessage {

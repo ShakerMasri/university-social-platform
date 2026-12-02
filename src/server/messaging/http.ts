@@ -10,9 +10,9 @@ import { reportOperationalFailure } from "../diagnostics.ts";
 import { MessagingError } from "./service.ts";
 import { messageRequestBytes } from "./policy.ts";
 
-export function messagingBody(request: NextRequest) {
+export function messagingBody(request: NextRequest, maximumBytes = messageRequestBytes) {
   if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(request.headers.get("content-type") ?? "")) throw new InputError("Invalid content type");
-  return communityBody(request, messageRequestBytes);
+  return communityBody(request, maximumBytes);
 }
 
 export async function messagingHTTP(request: NextRequest, handle: (db: PrismaClient, token: unknown) => Promise<NextResponse>) {

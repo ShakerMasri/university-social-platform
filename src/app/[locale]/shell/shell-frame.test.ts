@@ -17,7 +17,7 @@ vi.mock("./forget-stored-opened-communities", () => ({ ForgetStoredOpenedCommuni
 import { ShellFrame } from "./shell-frame";
 import { EntryFrame } from "./frame-parts";
 
-const verified: Viewer = { state: "verified", displayName: "Synthetic أحمد", avatarSeed: "ABCDEF0123", unread: 4 };
+const verified: Viewer = { state: "verified", displayName: "Synthetic أحمد", avatarSeed: "ABCDEF0123", unread: 4, messagesUnread: 0 };
 /** The opening tag of the first link to `href`. */
 const linkTag = (html: string, href: string) => html.match(new RegExp(`<a [^>]*href="${href}"[^>]*>`))?.[0] ?? "";
 const render = (locale: "en" | "ar", viewer: Viewer) =>

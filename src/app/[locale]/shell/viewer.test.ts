@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   token: undefined as string | undefined,
   enabled: true,
-  requireIdentity: vi.fn(), database: vi.fn(), profile: vi.fn(), notifications: vi.fn(), report: vi.fn(),
+  requireIdentity: vi.fn(), database: vi.fn(), profile: vi.fn(), notifications: vi.fn(), messages: vi.fn(), report: vi.fn(),
 }));
 vi.mock("server-only", () => ({}));
 vi.mock("next/headers", () => ({ headers: async () => new Headers(), cookies: async () => ({ get: () => mocks.token ? { value: mocks.token } : undefined }) }));
@@ -13,6 +13,7 @@ vi.mock("@/server/identity/local", () => ({
 }));
 vi.mock("@/server/profiles/service", () => ({ ownDirectoryProfile: mocks.profile }));
 vi.mock("@/server/notifications/service", () => ({ countUnreadNotifications: mocks.notifications }));
+vi.mock("@/server/messaging/service", () => ({ countUnreadConversations: mocks.messages }));
 vi.mock("@/server/diagnostics", () => ({ reportOperationalFailure: mocks.report }));
 import { loadViewer } from "./viewer";
 import { CommunityError } from "@/server/communities/service";
@@ -24,6 +25,7 @@ beforeEach(() => {
   mocks.requireIdentity.mockReturnValue({ context: {} }); mocks.database.mockReturnValue({});
   mocks.profile.mockResolvedValue(profile);
   mocks.notifications.mockResolvedValue(3);
+  mocks.messages.mockResolvedValue(2);
 });
 
 describe("header viewer state", () => {
@@ -45,7 +47,7 @@ describe("header viewer state", () => {
   });
   it("carries only the name, an opaque avatar seed and the unread count; never the email", async () => {
     const viewer = await loadViewer();
-    expect(viewer).toEqual({ state: "verified", displayName: profile.displayName, avatarSeed: profile.suggestion, unread: 3 });
+    expect(viewer).toEqual({ state: "verified", displayName: profile.displayName, avatarSeed: profile.suggestion, unread: 3, messagesUnread: 2 });
     expect(JSON.stringify(viewer)).not.toContain(profile.email);
   });
   it("reads only the bounded unread count, never the notification list", async () => {
@@ -53,9 +55,29 @@ describe("header viewer state", () => {
     expect(await loadViewer()).toMatchObject({ state: "verified", unread: 100 });
     expect(mocks.notifications).toHaveBeenCalledExactlyOnceWith({}, "a".repeat(43));
   });
-  it("is verified without a saved profile", async () => {
+  it("is verified without a saved profile, with no message count read", async () => {
     mocks.profile.mockResolvedValue({ ...profile, displayName: null });
-    expect(await loadViewer()).toMatchObject({ state: "verified", displayName: null });
+    expect(await loadViewer()).toMatchObject({ state: "verified", displayName: null, messagesUnread: 0 });
+    expect(mocks.messages).not.toHaveBeenCalled();
+  });
+  it("reads only the bounded unread conversation count", async () => {
+    mocks.messages.mockResolvedValue(100);
+    expect(await loadViewer()).toMatchObject({ state: "verified", messagesUnread: 100 });
+    expect(mocks.messages).toHaveBeenCalledExactlyOnceWith({}, "a".repeat(43));
+  });
+  it("keeps the header working with no message count when only that count fails", async () => {
+    mocks.messages.mockRejectedValueOnce(new Error("private diagnostics"));
+    expect(await loadViewer()).toMatchObject({ state: "verified", unread: 3, messagesUnread: null });
+    expect(mocks.report).toHaveBeenCalledExactlyOnceWith("shell.messages.failed");
+  });
+  it("does not log a message count access rejection", async () => {
+    mocks.messages.mockRejectedValueOnce(new CommunityError(403));
+    expect(await loadViewer()).toMatchObject({ state: "verified", messagesUnread: null });
+    expect(mocks.report).not.toHaveBeenCalled();
+  });
+  it("is anonymous when the session ends before the message count", async () => {
+    mocks.messages.mockRejectedValueOnce(new CommunityError(401));
+    expect(await loadViewer()).toEqual({ state: "anonymous" });
   });
   it.each(["expired", "revoked"])("is anonymous after an authoritative %s rejection, with nothing logged", async () => {
     mocks.profile.mockRejectedValueOnce(new CommunityError(401));
