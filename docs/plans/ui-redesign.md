@@ -779,6 +779,22 @@ Reason for the part (c) growth (+0.3 to +0.4 KiB on routes with post cards): the
 
 Newest first; filled by /handoff and /review-checkpoint.
 
+### 2026-12-02 — Session 14 — Handoff: Stage 4 done
+- **State:** done · branch `feat/ui-redesign` at `ad41037` (pushed) · uncommitted: this handoff and the manifest cleanup note (plan and brief), committed with this entry
+- **Done:**
+  - `4191619`: Stage 4 plan (people and profiles).
+  - `ad41037` Stage 4: person page `people/[id]/page.tsx` (avatar, name as `h1`, directory notice, message request or "save your profile", own page → Edit my profile, 404/429/failure states, `loading.tsx`; renders only `readDirectoryProfile()`'s `id` and `displayName`); Profile and settings `profile/page.tsx` (profile form, Theme `theme-choice.tsx`, Language `language-choice.tsx`, Notification settings `notification-settings.tsx`, Sign out `identity-forms.tsx → SignOutSection()`); shared `field.tsx → ChoiceField()`, `ui/theme-choice.ts`, `ui/components/feedback.tsx`, `i18n/settings.ts`, `locales.ts → localeNames`; review fixes.
+  - Local only: stale test database entry removed from `.cache/m1b/manifest.json` (backup kept).
+  - Details, tests, mutation checks and the review: the Session 14 entries below.
+- **Decisions (owner, 2026-12-01/02):** Stage 4 decisions 1–5 "yes, all as recommended" (System/Light/Dark theme; language only switches the URL; person page shows avatar, name, notice, Message, back link only; one checkpoint; "My communities" on phones in Stage 8); "Keep the single privacy note on the profile page"; "the person page never shows another user's email or anything the directory rules hide"; fix all review P3s plus the heading focus ring and Sign out heading; "add a test that the profile page has exactly one privacy note"; no second review.
+- **Checks (this session):**
+  - `npm run test:e2e:identity` on `483bf60` -> empty 1, main 268 + 4 skipped, archive 24, messaging 40, feed 31.
+  - Stage 4 before review: lint, typecheck -> passed; `npm test` -> 722 passed, 1 skipped; people 17; full identity -> main 276 + 4 skipped, archive 24, messaging 40, feed group did not start (database container restart), then `test:e2e:feed` -> 31; shell 64 + 3 skipped; zoom 2.
+  - After the review fixes (final code): lint, typecheck -> passed; `npm test` -> 723 passed, 1 skipped; people 19; shell 66 + 3 skipped; zoom 2; `size:client-js` -> `/people/[id]` 158.2, `/profile` 158.9 KiB gzip.
+  - not run: full identity after the review fixes; `db:test` (no database change); NVDA, Firefox, Safari.
+- **Open issues / risks:** `FocusFromHash()` unverified outside Chromium; no manual EN/AR, both-theme, 320px/400%, forced-colours or screen-reader pass of the new pages; Stage 4's own share of client JS unknown (no measurement of these routes since Stage 0); Docker restarted twice this session (the messaging restart test and a Docker restart), which stopped the project database once (`npm run db:resume` fixed it).
+- **Next step (owner, 2026-12-02):** new session: `/pickup ui-redesign`, run `npm run test:e2e:identity` once (not rerun after the Stage 4 review fixes); if it passes, `/plan-feature` for Stage 5 (messages and unread tracking), write the plan and stop for approval. If it fails, fix that first as its own commit.
+
 ### 2026-12-02 — Session 14 (continued) — Stage 4 built, reviewed and done
 - **State:** done · branch `feat/ui-redesign`, committed and pushed with this entry (on top of `4191619`).
 - **Built:**
@@ -810,7 +826,8 @@ Newest first; filled by /handoff and /review-checkpoint.
 - **Checks after the fixes:** `npm run lint`, `npm run typecheck` → passed; `npm test` → 723 passed, 1 skipped; people suite (`test:e2e:focus`) → 19 passed; `npm run test:e2e:shell` → 66 passed, 3 skipped; `npm run test:e2e:zoom` → 2 passed; `size:client-js` → `/people/[id]` 158.2, `/profile` 158.9 KiB gzip. Not rerun: the full identity run (last full run before these fixes: main 276 + 4 skipped, archive 24, messaging 40, feed 31 on its own).
 - **Environment:** Docker restarted during this session and stopped the project database container; `npm run db:resume` restarted it with development data kept. The first mutation run failed on Docker before any test and left an unfinished test database entry, `usp_m1b_2557fd904ead_test_61f38b478d19` (in `.cache/m1b/manifest.json`, not ready). Left in place for the owner to decide; later runs worked with it present.
 - **Stage 4: done.** Committed and pushed with this entry.
-- **Next step:** Stage 5, messages and unread tracking (plan first).
+- **Manifest cleanup (owner, 2026-12-02):** the leftover entry `usp_m1b_2557fd904ead_test_61f38b478d19` was a test database that was never created (the container held only `usp_m1b_2557fd904ead_dev`, listed with the bootstrap role). Manifest backed up to `.cache/m1b/manifest.before-stale-removal-2026-12-02.json`, then that one entry removed; `npm run db:status` lists only the development database.
+- **Next step (owner, 2026-12-02):** new session: `/pickup ui-redesign`, then run `npm run test:e2e:identity` once (not rerun after the Stage 4 review fixes), then `/plan-feature` for Stage 5, messages and unread tracking.
 
 ### 2026-12-01 — Session 14 — Stage 4 plan (people and profiles)
 - **State:** plan only, awaiting approval · branch `feat/ui-redesign` at `483bf60`, clean before this entry · no application code changed.
