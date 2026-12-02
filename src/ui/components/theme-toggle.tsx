@@ -2,26 +2,24 @@
 import { useSyncExternalStore } from "react";
 import { useHydrated } from "@/app/use-hydrated";
 import { MoonIcon, SunIcon } from "../icons";
-import { themeCookie, type Theme } from "../theme";
+import type { Theme } from "../theme";
+import { applyThemeChoice, explicitTheme, subscribeToThemeAttribute } from "../theme-choice";
 import { IconButton } from "./button";
 import styles from "./theme-toggle.module.css";
 
 const darkQuery = "(prefers-color-scheme: dark)";
 
 function effectiveTheme(): Theme {
-  const explicit = document.documentElement.dataset.theme;
-  if (explicit === "light" || explicit === "dark") return explicit;
-  return window.matchMedia(darkQuery).matches ? "dark" : "light";
+  return explicitTheme() ?? (window.matchMedia(darkQuery).matches ? "dark" : "light");
 }
 
 function subscribe(onChange: () => void) {
   const media = window.matchMedia(darkQuery);
   media.addEventListener("change", onChange);
-  const observer = new MutationObserver(onChange);
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  const stopObserving = subscribeToThemeAttribute(onChange);
   return () => {
     media.removeEventListener("change", onChange);
-    observer.disconnect();
+    stopObserving();
   };
 }
 
@@ -40,9 +38,7 @@ export function ThemeToggle({ label, serverTheme }: {
   const theme = useSyncExternalStore(subscribe, effectiveTheme, () => serverTheme ?? "light");
 
   function toggle() {
-    const next: Theme = effectiveTheme() === "dark" ? "light" : "dark";
-    document.documentElement.dataset.theme = next;
-    document.cookie = themeCookie(next, window.location.protocol === "https:");
+    applyThemeChoice(effectiveTheme() === "dark" ? "light" : "dark");
   }
 
   return (

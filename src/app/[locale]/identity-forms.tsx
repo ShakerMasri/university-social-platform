@@ -7,33 +7,13 @@ import { identityText } from "@/i18n/identity";
 import { peopleText } from "@/i18n/people";
 import { Button } from "@/ui/components/button";
 import { TextField } from "@/ui/components/field";
-import { classNames } from "@/ui/class-names";
+import { Feedback, useFeedback } from "@/ui/components/feedback";
 import { capturePendingConfirmation, clearPendingConfirmation, pendingConfirmationToken } from "./pending-confirmation";
 import { useHydrated } from "@/app/use-hydrated";
 import { announceSessionChange } from "./session-change";
 import { postIdentity } from "./identity-client";
 import { announceDisplayName } from "./shell/shell-events";
 import styles from "./identity.module.css";
-
-type Tone = "info" | "success" | "error";
-
-/**
- * One feedback line per form, present from the first render so it is
- * announced. Focus moves to it after each result, so keyboard and screen
- * reader users land on the outcome.
- */
-function useFeedback() {
-  const [state, setState] = useState<{ message: string; tone: Tone }>({ message: "", tone: "info" });
-  const show = (message: string, tone: Tone) => {
-    setState({ message, tone });
-    requestAnimationFrame(() => document.getElementById("identity-feedback")?.focus());
-  };
-  return { ...state, show, clear: () => setState({ message: "", tone: "info" }) };
-}
-
-function Feedback({ message, tone }: { message: string; tone: Tone }) {
-  return <p id="identity-feedback" role="status" tabIndex={-1} className={classNames(styles.feedback, message && styles[tone])}>{message}</p>;
-}
 
 function SyntheticEmailHint({ text }: { text: string }) {
   // This fixed local-test identifier is translated as surrounding prose, but
@@ -176,15 +156,6 @@ export function ProfileForm({ locale, profile, welcome = false, returnTo }: {
     else if (result.ok) { announceDisplayName(name.trim()); feedback.show(text.saved, "success"); }
     else feedback.show(result.status === 400 ? text.invalidName : result.status === 429 ? people.rate : text.failed, "error");
   }
-  async function endSession() {
-    setBusy(true);
-    const result = await postIdentity("logout", {});
-    setBusy(false);
-    if (result.ok) {
-      announceSessionChange();
-      window.location.assign(`/${locale}/signin`);
-    } else feedback.show(text.failed, "error");
-  }
   return (
     <section className={styles.panel} aria-labelledby="profile-heading">
       <h1 id="profile-heading" className={styles.heading}>{welcome ? text.welcomeTitle : text.profile}</h1>
@@ -206,11 +177,33 @@ export function ProfileForm({ locale, profile, welcome = false, returnTo }: {
         </Button>
       </form>
       <Feedback message={feedback.message} tone={feedback.tone} />
-      {!welcome && (
-        <div className={styles.secondaryActions}>
-          <Button variant="secondary" disabled={!hydrated} pending={busy} onClick={() => void endSession()}>{text.logout}</Button>
-        </div>
-      )}
+    </section>
+  );
+}
+
+/** Sign out, the last section of Profile and settings. */
+export function SignOutSection({ locale }: { locale: Locale }) {
+  const hydrated = useHydrated();
+  const text = identityText[locale];
+  const [busy, setBusy] = useState(false);
+  const feedback = useFeedback("sign-out-feedback");
+  async function endSession() {
+    feedback.clear(); setBusy(true);
+    const result = await postIdentity("logout", {});
+    setBusy(false);
+    if (result.ok) {
+      announceSessionChange();
+      window.location.assign(`/${locale}/signin`);
+    } else feedback.show(text.failed, "error");
+  }
+  return (
+    <section className={styles.panel} aria-labelledby="sign-out-heading">
+      {/* For heading navigation; the button says the same thing visibly. */}
+      <h2 id="sign-out-heading" className="ui-visually-hidden">{text.logout}</h2>
+      <div className={styles.signOut}>
+        <Button variant="secondary" disabled={!hydrated} pending={busy} onClick={() => void endSession()}>{text.logout}</Button>
+      </div>
+      <Feedback id={feedback.id} message={feedback.message} tone={feedback.tone} />
     </section>
   );
 }

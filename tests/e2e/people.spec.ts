@@ -5,6 +5,12 @@ import { syntheticTokenFor } from "./synthetic-mail";
 import { readManifest, databaseUrl, assertDatabaseIdentity } from "../../tools/database/targets";
 import { peopleText } from "../../src/i18n/people";
 import { identityText } from "../../src/i18n/identity";
+import { messagingText } from "../../src/i18n/messaging";
+import { notificationText } from "../../src/i18n/notifications";
+import { settingsText } from "../../src/i18n/settings";
+import { uiText } from "../../src/i18n/ui";
+import { localeNames } from "../../src/i18n/locales";
+import { pressWhenReady } from "./keyboard-ready";
 import { digest, newToken, sessionCookie } from "../../src/server/identity/policy";
 test.use({ trace: "off", screenshot: "off", video: "off" });
 const origin = "http://127.0.0.1:3100";
@@ -18,12 +24,16 @@ async function fixture<T>(run: (client: Client) => Promise<T>) {
   finally { await client.end(); }
 }
 test.beforeEach(async () => { await fixture(client => client.query('UPDATE "IdentityRateLimit" SET "startedAt"=now()-interval \'16 minutes\'')); });
-async function signIn(context: BrowserContext) {
+async function account(context: BrowserContext) {
   const email = `people.${randomUUID()}@university.test`;
   expect((await context.request.post("/api/identity/request", { data: { email, locale: "en" }, headers: { Origin: origin } })).status()).toBe(202);
   const token = await syntheticTokenFor(email);
   expect((await context.request.post("/api/identity/confirm", { data: { token, locale: "en" }, headers: { Origin: origin } })).status()).toBe(200);
-  return fixture(async client => (await client.query<{ id: string }>('SELECT id FROM "User" WHERE email=$1', [email])).rows[0].id);
+  return { email, id: await fixture(async client => (await client.query<{ id: string }>('SELECT id FROM "User" WHERE email=$1', [email])).rows[0].id) };
+}
+async function signIn(context: BrowserContext) { return (await account(context)).id; }
+async function directoryId(userId: string) {
+  return fixture(async client => (await client.query<{ id: string }>('SELECT "directoryId" AS id FROM "Profile" WHERE "userId"=$1', [userId])).rows[0].id);
 }
 async function save(context: BrowserContext, displayName: string) {
   const response = await context.request.put("/api/people/profile", { data: { displayName }, headers: { Origin: origin } });
@@ -141,3 +151,148 @@ test("review regression: both profile HTTP routes reject embedded controls witho
   expect(valid.status()).toBe(200);
   const renamed = await context.request.get(`/api/people/${items[0].id}`); expect((await renamed.json()).displayName).toBe("اسم صالح Valid 😀");
 });
+
+// Stage 4: the person page, and Profile and settings.
+for (const locale of ["en", "ar"] as const) {
+  const text = peopleText[locale];
+  test(`${locale}: the person page shows the name, avatar, notice and contact, never the email or internal id, and fits 320px`, async ({ context, page, browser }) => {
+    const other = await browser.newContext(), name = `Person ${randomUUID().slice(0, 8)} أحمد`;
+    try {
+      const viewer = await account(context); await save(context, `Viewer ${randomUUID().slice(0, 8)}`);
+      const person = await account(other); await save(other, name);
+      const id = await directoryId(person.id);
+      await page.setViewportSize({ width: 320, height: 900 });
+      await page.goto(`/${locale}/people/${id}`);
+      const heading = page.getByRole("heading", { level: 1, name, exact: true });
+      await expect(heading).toBeVisible(); await expect(heading).toHaveAttribute("dir", "auto");
+      await expect(page.locator("main [aria-hidden='true'] bdi").first()).toBeVisible(); // initials avatar
+      await expect(page.getByText(text.notice, { exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { level: 2, name: messagingText[locale].contact, exact: true })).toBeVisible();
+      await expect(page.getByLabel(messagingText[locale].body, { exact: true })).toBeVisible();
+      await fits(page);
+      const html = await page.content();
+      for (const secret of [person.email, person.id, viewer.email, viewer.id]) expect(html).not.toContain(secret);
+      await page.getByRole("link", { name: text.back, exact: true }).click();
+      await expect(page).toHaveURL(`${origin}/${locale}/search?tab=people`);
+      // The viewer's own page: Edit my profile, no contact.
+      await page.goto(`/${locale}/people/${await directoryId(viewer.id)}`);
+      await expect(page.getByText(text.own, { exact: true })).toBeVisible();
+      await expect(page.getByLabel(messagingText[locale].body, { exact: true })).toHaveCount(0);
+      await page.getByRole("main").getByRole("link", { name: text.settings, exact: true }).click();
+      await expect(page).toHaveURL(`${origin}/${locale}/profile`);
+    } finally { await other.close(); }
+  });
+
+  test(`${locale}: an unknown person and an unverified account get the same unavailable page with no details`, async ({ context, page, browser }) => {
+    const other = await browser.newContext(), name = `Hidden ${randomUUID().slice(0, 8)}`;
+    try {
+      await signIn(context);
+      const hidden = await account(other); await save(other, name);
+      const id = await directoryId(hidden.id);
+      await page.goto(`/${locale}/people/${id}`);
+      await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
+      // The directory hides accounts whose email is no longer verified.
+      await fixture(client => client.query('UPDATE "User" SET "emailVerifiedAt"=NULL WHERE id=$1', [hidden.id]));
+      for (const target of [id, randomUUID()]) {
+        await page.goto(`/${locale}/people/${target}`);
+        await expect(page.getByRole("heading", { level: 1, name: text.unavailable, exact: true })).toBeVisible();
+        await expect(page.getByText(name)).toHaveCount(0);
+        await expect(page.getByRole("link", { name: uiText[locale].retry, exact: true })).toHaveCount(0);
+        await expect(page.getByLabel(messagingText[locale].body, { exact: true })).toHaveCount(0);
+        await expect(page.getByRole("link", { name: text.back, exact: true })).toBeVisible();
+      }
+      expect((await context.request.get(`/api/people/${id}`)).status()).toBe(404);
+    } finally { await other.close(); }
+  });
+
+  test(`${locale}: notification preferences round-trip on Profile by keyboard; refusals and other users change nothing`, async ({ context, page, browser }) => {
+    const other = await browser.newContext(), anonymous = await browser.newContext(), notes = notificationText[locale];
+    const read = async (session: BrowserContext) => { const response = await session.request.get("/api/notifications/preferences"); expect(response.status()).toBe(200); return response.json(); };
+    try {
+      await signIn(context); await save(context, `Settings ${randomUUID().slice(0, 8)}`); await signIn(other);
+      await page.goto(`/${locale}/profile`);
+      const settings = page.getByRole("region", { name: notes.settings });
+      const box = (label: string) => settings.getByRole("checkbox", { name: label, exact: true });
+      for (const label of [notes.announcements, notes.replies, notes.upvotes]) await expect(box(label)).toBeChecked();
+      await pressWhenReady(box(notes.announcements), "Space");
+      await pressWhenReady(box(notes.upvotes), "Space");
+      await pressWhenReady(settings.getByRole("button", { name: notes.save, exact: true }));
+      await expect(settings.getByRole("status")).toHaveText(notes.saved); await expect(settings.getByRole("status")).toBeFocused();
+      await page.reload();
+      await expect(box(notes.announcements)).not.toBeChecked(); await expect(box(notes.replies)).toBeChecked(); await expect(box(notes.upvotes)).not.toBeChecked();
+      const saved = { ok: true, announcements: false, replies: true, upvotes: false };
+      expect(await read(context)).toEqual(saved);
+      expect(await read(other)).toEqual({ ok: true, announcements: true, replies: true, upvotes: true });
+      // Refused writes: signed out, no Origin, an extra field (such as another user id).
+      const all = { announcements: true, replies: true, upvotes: true };
+      expect((await anonymous.request.put("/api/notifications/preferences", { data: all, headers: { Origin: origin } })).status()).toBe(401);
+      expect((await context.request.put("/api/notifications/preferences", { data: all })).status()).toBe(403);
+      expect((await context.request.put("/api/notifications/preferences", { data: { ...all, userId: randomUUID() }, headers: { Origin: origin } })).status()).toBe(400);
+      expect(await read(context)).toEqual(saved);
+      // A failed save says so, keeps the choice on screen and leaves the stored values.
+      await page.route("**/api/notifications/preferences", route => route.abort("failed"));
+      await pressWhenReady(box(notes.replies), "Space");
+      await pressWhenReady(settings.getByRole("button", { name: notes.save, exact: true }));
+      await expect(settings.getByRole("status")).toHaveText(notes.failed); await expect(settings.getByRole("status")).toBeFocused();
+      await expect(box(notes.replies)).not.toBeChecked();
+      await page.unroute("**/api/notifications/preferences");
+      expect(await read(context)).toEqual(saved);
+    } finally { await other.close(); await anonymous.close(); }
+  });
+
+  test(`${locale}: theme on Profile: Match my device, Light and Dark persist and stay in step with the header toggle`, async ({ browser }) => {
+    const context = await browser.newContext({ colorScheme: "dark" }), page = await context.newPage(), theme = settingsText[locale];
+    const radio = (label: string) => page.getByRole("radiogroup", { name: theme.theme }).getByRole("radio", { name: label, exact: true });
+    const html = page.locator("html"), toggle = page.getByRole("banner").getByRole("button", { name: uiText[locale].darkTheme });
+    const bodyColor = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    const stored = async () => (await context.cookies(origin)).find(cookie => cookie.name === "theme")?.value;
+    try {
+      await signIn(context); await save(context, `Theme ${randomUUID().slice(0, 8)}`);
+      await page.goto(`/${locale}/profile`);
+      await expect(radio(theme.themeSystem)).toBeChecked(); await expect(html).not.toHaveAttribute("data-theme", /.+/);
+      const systemDark = await bodyColor();
+      await pressWhenReady(radio(theme.themeLight), "Space");
+      await expect(html).toHaveAttribute("data-theme", "light"); expect(await stored()).toBe("light");
+      await expect(toggle).toHaveAttribute("aria-pressed", "false");
+      expect(await bodyColor()).not.toBe(systemDark);
+      await page.reload();
+      await expect(radio(theme.themeLight)).toBeChecked(); await expect(html).toHaveAttribute("data-theme", "light");
+      await pressWhenReady(radio(theme.themeDark), "Space");
+      await expect(html).toHaveAttribute("data-theme", "dark"); expect(await stored()).toBe("dark");
+      await expect(toggle).toHaveAttribute("aria-pressed", "true"); expect(await bodyColor()).toBe(systemDark);
+      await page.reload();
+      await expect(radio(theme.themeDark)).toBeChecked(); await expect(html).toHaveAttribute("data-theme", "dark");
+      // The header toggle and Profile show the same choice.
+      await toggle.click();
+      await expect(radio(theme.themeLight)).toBeChecked();
+      await pressWhenReady(radio(theme.themeSystem), "Space");
+      await expect(html).not.toHaveAttribute("data-theme", /.+/); expect(await stored()).toBeUndefined();
+      expect(await bodyColor()).toBe(systemDark);
+      await page.reload();
+      await expect(radio(theme.themeSystem)).toBeChecked(); await expect(html).not.toHaveAttribute("data-theme", /.+/);
+    } finally { await context.close(); }
+  });
+
+  test(`${locale}: Profile and settings shows exactly one privacy note`, async ({ context, page }) => {
+    await signIn(context); await save(context, `Note ${randomUUID().slice(0, 8)}`);
+    await page.goto(`/${locale}/profile`);
+    await expect(page.getByRole("region", { name: notificationText[locale].settings })).toBeVisible(); // every section rendered
+    await expect(page.getByText(text.directoryHint, { exact: true })).toHaveCount(1);
+    await expect(page.getByText(text.directoryHint, { exact: true })).toBeVisible();
+  });
+
+  test(`${locale}: language on Profile opens Profile in the other language with focus on the Language heading`, async ({ context, page }) => {
+    const other = locale === "en" ? "ar" : "en";
+    await signIn(context); await save(context, `Language ${randomUUID().slice(0, 8)}`);
+    await page.goto(`/${locale}/profile`);
+    const section = page.getByRole("region", { name: settingsText[locale].language });
+    await expect(section.getByRole("link", { name: localeNames[locale], exact: true })).toHaveAttribute("aria-current", "true");
+    await expect(section.getByRole("link", { name: localeNames[other], exact: true })).not.toHaveAttribute("aria-current", /.+/);
+    await section.getByRole("link", { name: localeNames[other], exact: true }).focus(); await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(`${origin}/${other}/profile#language-heading`);
+    await expect(page.locator("html")).toHaveAttribute("lang", other);
+    await expect(page.locator("html")).toHaveAttribute("dir", other === "ar" ? "rtl" : "ltr");
+    await expect(page.getByRole("heading", { level: 2, name: settingsText[other].language, exact: true })).toBeFocused();
+    await expect(page.getByRole("region", { name: settingsText[other].language }).getByRole("link", { name: localeNames[other], exact: true })).toHaveAttribute("aria-current", "true");
+  });
+}

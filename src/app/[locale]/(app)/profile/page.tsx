@@ -9,9 +9,12 @@ import { CommunityError } from "@/server/communities/service";
 import { reportOperationalFailure } from "@/server/diagnostics";
 import { sessionCookie } from "@/server/identity/policy";
 import { safeReturnPath, signInPath } from "@/server/identity/return-path";
-import { ProfileForm } from "@/app/[locale]/identity-forms";
+import { ProfileForm, SignOutSection } from "@/app/[locale]/identity-forms";
 import { readPreferences } from "@/server/notifications/preferences";
-import { NotificationPreferencesForm } from "../notifications/preferences-form";
+import { readThemePreference } from "@/ui/server-theme";
+import { NotificationSettings } from "./notification-settings";
+import { ThemeChoice } from "./theme-choice";
+import { LanguageChoice } from "./language-choice";
 import { uiText } from "@/i18n/ui";
 import { ButtonLink } from "@/ui/components/button";
 import { ErrorState } from "@/ui/components/state";
@@ -47,10 +50,16 @@ export default async function Profile({ params, searchParams }: { params: Promis
   }
   if (!profile) redirect(signInPath(locale, `/${locale}/profile`));
   if (welcome && profile.displayName !== null) redirect(returnTo ?? `/${locale}`);
+  // Profile and settings (Stage 4): the welcome step shows only the name.
   return <>
     <div className={styles.column}>
       <ProfileForm key={randomUUID()} locale={locale} profile={profile} welcome={welcome} returnTo={returnTo} />
-      {!welcome && preferences && <NotificationPreferencesForm locale={locale} initial={preferences} />}
+      {!welcome && preferences && <>
+        <ThemeChoice locale={locale} serverTheme={await readThemePreference()} />
+        <LanguageChoice locale={locale} />
+        <NotificationSettings locale={locale} initial={preferences} />
+        <SignOutSection locale={locale} />
+      </>}
     </div>
   </>;
 }

@@ -105,3 +105,23 @@ export function Select({ label, hideLabel, hint, error, required, id, className,
     </FieldFrame>
   );
 }
+
+export type ChoiceFieldProps = Omit<InputHTMLAttributes<HTMLInputElement>, "type" | "className"> & {
+  type: "checkbox" | "radio";
+  label: ReactNode;
+  className?: string;
+};
+
+/**
+ * A native checkbox or radio inside its label, so the whole row (at least one
+ * control height tall) is the click target. Group radios with a shared `name`
+ * inside an element that labels the group.
+ */
+export function ChoiceField({ type, label, className, ...rest }: ChoiceFieldProps) {
+  return (
+    <label className={classNames(styles.choice, className)}>
+      <input {...rest} type={type} className={styles.choiceControl} />
+      <span className={styles.choiceLabel}>{label}</span>
+    </label>
+  );
+}

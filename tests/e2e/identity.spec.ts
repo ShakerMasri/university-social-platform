@@ -183,8 +183,9 @@ test("genuine database read/revocation failures retain cookies and show failure 
       // The menu closed and returned focus to its trigger.
       await expect(accountMenu(page, "en")).toBeFocused();
     } else {
-      await expect(page.locator("#identity-feedback")).toHaveText(text.failed);
-      await expect(page.locator("#identity-feedback")).toBeFocused();
+      // The Sign out section has its own feedback line (Stage 4).
+      await expect(page.locator("#sign-out-feedback")).toHaveText(text.failed);
+      await expect(page.locator("#sign-out-feedback")).toBeFocused();
     }
     expect((await context.cookies()).some((item) => item.name === sessionCookie && item.value === cookie.value)).toBe(true);
     expect((await context.cookies()).some((item) => item.name === pendingCookie)).toBe(true);

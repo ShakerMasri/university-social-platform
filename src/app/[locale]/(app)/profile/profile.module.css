@@ -3,3 +3,49 @@
   gap: var(--space-6);
   max-inline-size: 40rem;
 }
+/* One settings section; matches the profile form's panel. */
+.section {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-6);
+}
+.sectionHeading {
+  font-size: var(--text-heading);
+  font-weight: var(--weight-semibold);
+}
+/* A heading only takes focus when the page sends it there (the Language
+   link's return), so its ring always shows, whatever the browser's
+   :focus-visible rules decide for script focus. */
+.sectionHeading:focus {
+  outline: var(--focus-ring-width) solid var(--color-accent);
+  outline-offset: var(--focus-ring-offset);
+}
+.hint {
+  margin-block-start: calc(-1 * var(--space-2));
+  color: var(--color-text-muted);
+  font-size: var(--text-md);
+}
+.form {
+  display: grid;
+  gap: var(--space-4);
+}
+.choices {
+  display: grid;
+  gap: var(--space-1);
+}
+.submit {
+  inline-size: 100%;
+}
+.languages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+@media (max-width: 30rem) {
+  .section {
+    padding: var(--space-4);
+  }
+}

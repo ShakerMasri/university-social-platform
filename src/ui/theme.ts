@@ -11,6 +11,11 @@ export function parseThemePreference(value: unknown): Theme | null {
   return typeof value === "string" && themes.some((theme) => theme === value) ? (value as Theme) : null;
 }
 
+/** Expires the preference cookie, so the system preference applies again. */
+export function clearThemeCookie(secure: boolean) {
+  return `${themeCookieName}=; Path=/; Max-Age=0; SameSite=Lax${secure ? "; Secure" : ""}`;
+}
+
 /** Serializes the preference cookie. Not HttpOnly: the client toggle writes it. */
 export function themeCookie(theme: Theme, secure: boolean) {
   return `${themeCookieName}=${theme}; Path=/; Max-Age=${themeCookieMaxAgeSeconds}; SameSite=Lax${secure ? "; Secure" : ""}`;

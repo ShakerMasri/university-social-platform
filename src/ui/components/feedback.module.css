@@ -1,0 +1,30 @@
+/* The result line under a form (sign-in, profile, settings). */
+.feedback {
+  padding: var(--space-3) var(--space-4);
+  border-inline-start: 3px solid var(--color-accent);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-muted);
+  color: var(--color-text);
+}
+/* Stays in the accessibility tree while empty, so its first message is announced. */
+.feedback:empty {
+  padding: 0;
+  border: 0;
+}
+.feedback:focus {
+  outline: none;
+}
+.feedback:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-accent);
+  outline-offset: var(--focus-ring-offset);
+}
+.success {
+  border-inline-start-color: var(--color-accent);
+}
+.error {
+  border-inline-start-color: var(--color-danger);
+  color: var(--color-danger-text);
+}
+.info {
+  border-inline-start-color: var(--color-control-border);
+}

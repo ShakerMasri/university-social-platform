@@ -145,22 +145,7 @@ for (const locale of ["en", "ar"] as const) {
     await expect(page.locator("[data-replies] article")).toHaveCount(23);
     await expect(page.locator("[data-replies] article:focus")).toHaveCount(1);
   });
-  test(`${locale}: notification preferences save by keyboard with localized feedback`, async ({ context, page }) => {
-    await signIn(context); await page.goto(`/${locale}/profile`);
-    const text = notificationText[locale], settings = page.getByRole("region", { name: text.settings });
-    await expect(settings.getByRole("checkbox", { name: text.announcements })).toBeChecked();
-    await expect(settings.getByRole("checkbox", { name: text.upvotes })).toBeChecked();
-    await settings.getByRole("checkbox", { name: text.upvotes }).focus(); await page.keyboard.press("Space");
-    await settings.getByRole("checkbox", { name: text.announcements }).focus(); await page.keyboard.press("Space");
-    await settings.getByRole("button", { name: text.save, exact: true }).focus(); await page.keyboard.press("Enter");
-    await expect(settings.getByRole("status")).toHaveText(text.saved); await expect(settings.getByRole("status")).toBeFocused();
-    await page.reload(); await expect(settings.getByRole("checkbox", { name: text.announcements })).not.toBeChecked();
-    await expect(settings.getByRole("checkbox", { name: text.replies })).toBeChecked();
-    await expect(settings.getByRole("checkbox", { name: text.upvotes })).not.toBeChecked();
-    await page.route("**/api/notifications/preferences", route => route.abort("failed"));
-    await settings.getByRole("button", { name: text.save, exact: true }).click();
-    await expect(settings.getByRole("status")).toHaveText(text.failed); await expect(settings.getByRole("status")).toBeFocused();
-  });
+  // Notification preferences: the round-trip test lives in people.spec.ts (Profile and settings, Stage 4).
   test(`${locale}: a failed reply read preserves confirmed publication and the next draft`, async ({ context, page }) => {
     await signIn(context); const id = await space(context), target = await content(context, id), text = replyText[locale];
     const endpoint = `/api/communities/${id}/posts/${target.postId}/comments/${target.commentId}/replies`;

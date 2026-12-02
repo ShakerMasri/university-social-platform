@@ -8,6 +8,12 @@ export function isLocale(value: unknown): value is Locale {
   return typeof value === "string" && locales.some((locale) => locale === value);
 }
 
+/** Each language's name in its own language, for language choices. */
+export const localeNames = {
+  en: "English",
+  ar: "العربية",
+} as const satisfies Record<Locale, string>;
+
 export const localeDirections = {
   en: "ltr",
   ar: "rtl",

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { avatarInitials, avatarTone, avatarToneCount } from "./avatar-initials";
 import { classNames } from "./class-names";
 import { formatCount } from "./format-count";
-import { parseThemePreference, themeCookie, themeCookieMaxAgeSeconds } from "./theme";
+import { clearThemeCookie, parseThemePreference, themeCookie, themeCookieMaxAgeSeconds } from "./theme";
 
 describe("theme preference", () => {
   it("accepts only light or dark", () => {
@@ -16,6 +16,11 @@ describe("theme preference", () => {
   it("serializes a site-wide, long-lived, same-site cookie", () => {
     expect(themeCookie("dark", false)).toBe(`theme=dark; Path=/; Max-Age=${themeCookieMaxAgeSeconds}; SameSite=Lax`);
     expect(themeCookie("light", true)).toMatch(/; Secure$/);
+  });
+
+  it("clears the stored choice with the same path, so the system preference applies again", () => {
+    expect(clearThemeCookie(false)).toBe("theme=; Path=/; Max-Age=0; SameSite=Lax");
+    expect(clearThemeCookie(true)).toBe("theme=; Path=/; Max-Age=0; SameSite=Lax; Secure");
   });
 });
 

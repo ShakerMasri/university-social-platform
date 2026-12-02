@@ -1,11 +1,9 @@
 "use client";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { locales, type Locale } from "@/i18n/locales";
+import { localeNames, locales, type Locale } from "@/i18n/locales";
 import { shellText } from "@/i18n/shell";
 import styles from "./shell.module.css";
-
-const languageNames: Record<Locale, string> = { en: "English", ar: "العربية" };
 
 function OtherLanguageLink({ locale, query }: { locale: Locale; query: string }) {
   const pathname = usePathname();
@@ -18,7 +16,7 @@ function OtherLanguageLink({ locale, query }: { locale: Locale; query: string })
       className={styles.languageLink}
       title={shellText[locale].switchLanguage}
     >
-      {languageNames[other]}
+      {localeNames[other]}
     </Link>
   );
 }
