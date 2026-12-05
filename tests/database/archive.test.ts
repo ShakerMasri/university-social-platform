@@ -110,6 +110,26 @@ describe("permission-aware bilingual archive on disposable PostgreSQL", () => {
     await changeMembership(db, reader.token, community.id, { action: "leave" });
     await deny(search(reader, marker, { community: community.id, type: "QUESTION", after: first.next! }), 404);
   });
+  // Stage 6 review P3-2 (owner choice A): the server reports whether it cut
+  // the excerpt, and cuts at a character boundary, never inside one.
+  it("cuts excerpts at a character boundary and reports the cut exactly", async () => {
+    const owner = await actor(), community = await space(owner), marker = `cut${randomUUID().slice(0, 8)}`;
+    const head = `${marker} `; // 12 code points
+    const exact = await post(owner, community.id, "Exact", head + "x".repeat(228));
+    const over = await post(owner, community.id, "Over", head + "x".repeat(229));
+    // 239 code points, then an Arabic letter with its mark: a code-point cut at 240 would keep the letter without its mark.
+    const marked = await post(owner, community.id, "Marked", head + "x".repeat(227) + "شَدَّة");
+    const items = new Map((await search(owner, marker, { community: community.id })).items.map(item => [item.id, item]));
+    expect(Array.from(items.get(exact.id)!.excerpt)).toHaveLength(240);
+    expect(items.get(exact.id)!.excerptCut).toBe(false);
+    expect(items.get(over.id)!).toMatchObject({ excerpt: head + "x".repeat(228), excerptCut: true });
+    expect(items.get(marked.id)!).toMatchObject({ excerpt: head + "x".repeat(227), excerptCut: true });
+    // A comment match follows the same rule.
+    await createComment(db, owner.token, community.id, exact.id, { requestId: randomUUID(), body: `${marker}reply ${"y".repeat(300)}` });
+    const reply = (await search(owner, `${marker}reply`, { community: community.id })).items[0];
+    expect(reply.commentId).not.toBeNull();
+    expect(reply).toMatchObject({ excerpt: `${marker}reply ${"y".repeat(240 - marker.length - 6)}`, excerptCut: true });
+  });
   it("uses literal punctuation and fresh text, preserves deleted-author fallback and never exposes whole bodies", async () => {
     const owner = await actor(), community = await space(owner), scope = { community: community.id };
     const first = await post(owner, community.id, "Literals", "50% foo_bar \\path select' C++ " + "😀".repeat(300));

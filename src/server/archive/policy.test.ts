@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { archiveAnchor, archiveCursor, archiveInput, normalizeArchiveText } from "./policy";
+import { archiveAnchor, archiveCursor, archiveExcerpt, archiveExcerptLimit, archiveInput, normalizeArchiveText } from "./policy";
 const key = "a".repeat(64), user = "00000000-0000-4000-8000-000000000001", id = "00000000-0000-4000-8000-000000000002";
 const input = (q: string) => archiveInput(new URLSearchParams({ q }));
 describe("archive query and cursor contracts", () => {
@@ -23,5 +23,28 @@ describe("archive query and cursor contracts", () => {
     expect(() => archiveAnchor({ ...first, after }, id, key)).toThrow();
     expect(() => archiveAnchor({ ...first, after }, user, "b".repeat(64))).toThrow();
     expect(() => archiveAnchor({ ...first, after: `${id}.${"0".repeat(64)}` }, user, key)).toThrow();
+  });
+});
+describe("archive excerpt cut", () => {
+  it("keeps text up to the limit whole and unmarked, and cuts one more character", () => {
+    expect(archiveExcerptLimit).toBe(240);
+    expect(archiveExcerpt("a".repeat(240))).toEqual({ excerpt: "a".repeat(240), excerptCut: false });
+    expect(archiveExcerpt("a".repeat(241))).toEqual({ excerpt: "a".repeat(240), excerptCut: true });
+  });
+  it("never splits an Arabic letter from its marks or an emoji sequence at the limit", () => {
+    const marked = "شَدَّة"; // ش + fatha, د + shadda + fatha, ة: 6 code points, 3 characters
+    // A code-point cut at 240 would keep the letter and drop its mark.
+    const text = "a".repeat(239) + marked;
+    expect(archiveExcerpt(text)).toEqual({ excerpt: "a".repeat(239), excerptCut: true });
+    const family = "👩‍👩‍👧"; // 5 code points with joiners
+    const { excerpt } = archiveExcerpt("b".repeat(238) + family + "c"); // a code-point cut would end on a joiner
+    expect(excerpt).toBe("b".repeat(238));
+    expect(excerpt).not.toMatch(/\u200d$/u);
+  });
+  it("counts code points as PostgreSQL left() does, and falls back for one oversized character", () => {
+    expect(archiveExcerpt("😀".repeat(240)).excerptCut).toBe(false);
+    expect(Array.from(archiveExcerpt("😀".repeat(241)).excerpt)).toHaveLength(240);
+    const oversized = "e" + "\u0301".repeat(300);
+    expect(Array.from(archiveExcerpt(oversized).excerpt)).toHaveLength(240);
   });
 });

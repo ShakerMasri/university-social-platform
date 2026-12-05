@@ -17,3 +17,13 @@ export function excerpt(text: string, limit = excerptLength) {
   const space = cut.lastIndexOf(" ");
   return `${(space > cut.length / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
+
+/**
+ * An excerpt the server already cut (at a character boundary): one paragraph,
+ * marked "…" exactly when the server reports it cut the text, so a reader
+ * never takes a cut excerpt as the whole, and a complete one is never marked.
+ */
+export function serverExcerpt(text: string, cut: boolean) {
+  const shown = excerpt(text);
+  return cut && !shown.endsWith("…") ? `${shown}…` : shown;
+}

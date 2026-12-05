@@ -10,11 +10,16 @@ import { searchText } from "../../src/i18n/search";
 import { shellText } from "../../src/i18n/shell";
 import { uiText } from "../../src/i18n/ui";
 import { communityText } from "../../src/i18n/communities";
+import { formatDate } from "../../src/ui/display-time";
+import { pressWhenReady } from "./keyboard-ready";
 
 // UI rebuild Stage 1, plan C1: unified search. Results render on the server
 // from the URL, so each case checks what a fresh render shows after access
 // changes. Replaces the archive and People search pages' browser cases (see
 // the Stage 1 security case inventory in docs/plans/ui-redesign.md).
+// Stage 6 (a) finished the Posts tab: campus dates with the year, and the
+// match label above a quoted excerpt. Every case of the Stage 6 inventory is
+// kept; keyboard presses wait for readiness (pressWhenReady).
 test.use({ trace: "off", screenshot: "off", video: "off" });
 const origin = "http://127.0.0.1:3100";
 const locales = ["en", "ar"] as const;
@@ -150,9 +155,13 @@ for (const locale of locales) {
 
   test(`${locale}: keyboard search, filters, cross-year results and a deep reply link at 320px`, async ({ context, page }) => {
     await signIn(context); const community = await space(context.request);
+    const longBody = `مُـؤَشِّرَات شرح دراسي\n\n${"detail ".repeat(60)}`;
     const discussion = await post(context.request, community, "CE101 نقاش المؤشرات", "DISCUSSION", "مُـؤَشِّرَات شرح دراسي");
-    const resource = await post(context.request, community, "CE101 مورد المؤشرات", "RESOURCE", "مُـؤَشِّرَات شرح دراسي");
-    await fixture(client => client.query('UPDATE "Post" SET "createdAt"=$1 WHERE id=$2', ["2024-03-10T12:00:00Z", discussion]));
+    const resource = await post(context.request, community, "CE101 مورد المؤشرات", "RESOURCE", longBody);
+    // 23:30 UTC on New Year's Eve 2024 is 1 January 2025 on campus (Stage 6
+    // decision 1): the result shows the campus date, with its year.
+    const oldInstant = "2024-12-31T23:30:00Z";
+    await fixture(client => client.query('UPDATE "Post" SET "createdAt"=$1 WHERE id=$2', [oldInstant, discussion]));
     const root = await write(context.request, `/api/communities/${community}/posts/${discussion}/comments`, { requestId: randomUUID(), body: "Original context" });
     const reply = await write(context.request, `/api/communities/${community}/posts/${discussion}/comments`, { requestId: randomUUID(), replyToId: (await root.json()).id, body: "pipeline hazards explanation" });
     expect(reply.status()).toBe(201); const replyId = (await reply.json()).id as string;
@@ -164,15 +173,30 @@ for (const locale of locales) {
     await query.fill("ce101 مؤشرات"); await query.press("Enter");
     await expect(postResults(page)).toHaveCount(2);
     await expect(resultsHeading(page, locale)).toBeFocused();
+    // Newest first across years; the older result carries its campus date.
     await expect(postResults(page).first().getByRole("link")).toHaveAttribute("href", new RegExp(resource));
-    expect(await postResults(page).locator("time").last().getAttribute("datetime")).toContain("2024");
+    const oldTime = postResults(page).last().locator("time");
+    await expect(oldTime).toHaveAttribute("datetime", new Date(oldInstant).toISOString());
+    await expect(oldTime).toHaveText(formatDate(new Date(oldInstant), locale, "Asia/Hebron"));
+    expect(formatDate(new Date(oldInstant), locale, "Asia/Hebron")).not.toBe(formatDate(new Date(oldInstant), locale, "UTC"));
+    // A post match: its label, then the text as a quote, on one line and marked when cut.
+    const newest = postResults(page).first().locator('[data-search-match="post"]');
+    await expect(newest.getByText(archive.postMatch, { exact: true })).toBeVisible();
+    const quote = newest.locator("blockquote");
+    await expect(quote).toHaveAttribute("dir", "auto");
+    // textContent, not innerText: the browser's layout would hide line breaks
+    // from innerText, so only the raw text proves serverExcerpt() flattened them.
+    expect(await quote.textContent()).not.toContain("\n");
+    await expect(quote).toHaveText(/…$/);
     await page.getByLabel(postText[locale].type, { exact: true }).selectOption("RESOURCE");
-    await page.getByRole("button", { name: text.submit, exact: true }).focus(); await page.keyboard.press("Enter");
+    await pressWhenReady(page.getByRole("button", { name: text.submit, exact: true }));
     await expect(page).toHaveURL(/type=RESOURCE/);
     await expect(postResults(page)).toHaveCount(1);
     await page.getByLabel(postText[locale].type, { exact: true }).selectOption("");
     await query.fill("pipeline hazards"); await query.press("Enter");
-    await expect(page.getByText(archive.commentMatch, { exact: true })).toBeVisible();
+    const commentMatch = postResults(page).locator('[data-search-match="comment"]');
+    await expect(commentMatch.getByText(archive.commentMatch, { exact: true })).toBeVisible();
+    await expect(commentMatch.locator("blockquote")).toHaveText("pipeline hazards explanation");
     await fits(page);
     await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
     await postResults(page).getByRole("link").click();
@@ -290,7 +314,7 @@ for (const locale of locales) {
       await expect(people.getByRole("heading", { name: archiveText[locale].failed, exact: true })).toHaveCount(0);
       await expect(peopleResults(page)).toHaveCount(1);
     } finally { await fixture(client => client.query(`GRANT SELECT ON "Comment" TO "${role}"`)); }
-    await posts.getByRole("link", { name: uiText[locale].retry, exact: true }).focus(); await page.keyboard.press("Enter");
+    await pressWhenReady(posts.getByRole("link", { name: uiText[locale].retry, exact: true }));
     await expect(postResults(page)).toHaveCount(1);
     await expect(peopleResults(page)).toHaveCount(1);
     // The session itself cannot be checked: no results and no sign-in redirect.
@@ -310,12 +334,12 @@ for (const locale of locales) {
     await page.goto(`/${locale}/search?q=${marker}&community=${scoped}`);
     await expect(postResults(page)).toHaveCount(2);
     const tabs = page.getByRole("navigation", { name: text.tabsLabel, exact: true });
-    await tabs.getByRole("link", { name: text.posts, exact: true }).focus(); await page.keyboard.press("Enter");
+    await pressWhenReady(tabs.getByRole("link", { name: text.posts, exact: true }));
     await expect(page).toHaveURL(`${origin}/${locale}/search?tab=posts&q=${marker}&community=${scoped}`);
     await expect(tabs.getByRole("link", { name: text.posts, exact: true })).toHaveAttribute("aria-current", "page");
     await expect(resultsHeading(page, locale)).toBeFocused();
     await expect(postResults(page)).toHaveCount(1);
-    await tabs.getByRole("link", { name: text.all, exact: true }).focus(); await page.keyboard.press("Enter");
+    await pressWhenReady(tabs.getByRole("link", { name: text.all, exact: true }));
     await expect(tabs.getByRole("link", { name: text.all, exact: true })).toHaveAttribute("aria-current", "page");
     await expect(postResults(page)).toHaveCount(2);
   });

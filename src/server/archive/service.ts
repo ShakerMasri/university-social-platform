@@ -4,7 +4,7 @@ import { authorized, CommunityError, reserveAttempt, withCommunityPostAccess } f
 import { communityId } from "../communities/policy.ts";
 import { InputError } from "../communities/http.ts";
 import { matchesSql } from "./search-sql.ts";
-import { archiveAnchor, archiveCursor, archiveExcerptLimit, archivePageSize, type ArchiveInput } from "./policy.ts";
+import { archiveAnchor, archiveCursor, archiveExcerpt, archiveExcerptHeadroom, archiveExcerptLimit, archivePageSize, type ArchiveInput } from "./policy.ts";
 
 // Fixed SQL fragments only. Every term, ID, filter and cursor value is bound.
 function matches(text: Prisma.Sql, input: ArchiveInput) {
@@ -34,7 +34,7 @@ export function archiveCandidateQuery(input: ArchiveInput, userId: string, ancho
     WHERE ${scope(input, userId)} ${boundary} ORDER BY p."createdAt" DESC, p.id DESC LIMIT ${archivePageSize + 1}`;
 }
 export type ArchiveItem = { id: string; communityId: string; communityName: string; title: string; type: string;
-  createdAt: Date; authorName: string | null; excerpt: string; commentId: string | null };
+  createdAt: Date; authorName: string | null; excerpt: string; excerptCut: boolean; commentId: string | null };
 
 export function archiveCommunities(db: PrismaClient, token: unknown, selected?: string) {
   return authorized(db, token, async (tx, userId) => {
@@ -78,16 +78,19 @@ export async function searchArchive(db: PrismaClient, token: unknown, input: Arc
   await reserveAttempt(db, token, "m4-archive-search");
   return authorized(db, token, async (tx, userId) => {
     const candidates = await lockedArchiveCandidates(tx, userId, input, cursorKey);
-    const rows = candidates.length ? await tx.$queryRaw<ArchiveItem[]>(Prisma.sql`SELECT p.id, p."communityId", c.name AS "communityName", p.title, p.type,
+    // The excerpt is fetched a little past the limit and cut in archiveExcerpt(),
+    // at a character boundary, which also reports whether it was cut.
+    const fetchLimit = archiveExcerptLimit + archiveExcerptHeadroom;
+    const rows = candidates.length ? await tx.$queryRaw<(Omit<ArchiveItem, "excerptCut">)[]>(Prisma.sql`SELECT p.id, p."communityId", c.name AS "communityName", p.title, p.type,
       p."createdAt", profile."displayName" AS "authorName",
-      CASE WHEN ${matches(Prisma.sql`p.title || ' ' || p.body`, input)} THEN left(p.body, ${archiveExcerptLimit}) ELSE left(hit.body, ${archiveExcerptLimit}) END AS excerpt,
+      CASE WHEN ${matches(Prisma.sql`p.title || ' ' || p.body`, input)} THEN left(p.body, ${fetchLimit}) ELSE left(hit.body, ${fetchLimit}) END AS excerpt,
       CASE WHEN ${matches(Prisma.sql`p.title || ' ' || p.body`, input)} THEN NULL ELSE hit.id END AS "commentId"
       FROM "Post" p JOIN "Community" c ON c.id = p."communityId" LEFT JOIN "Profile" profile ON profile."userId" = p."authorId"
       LEFT JOIN LATERAL (SELECT x.id, x.body FROM "Comment" x WHERE x."postId" = p.id AND ${commentMember(userId)} AND ${matches(Prisma.sql`x.body`, input)}
         ORDER BY x."createdAt", x.id LIMIT 1) hit ON true
       WHERE p.id IN (${Prisma.join(candidates.map(row => Prisma.sql`${row.id}::uuid`))}) AND ${scope(input, userId)}
       ORDER BY p."createdAt" DESC, p.id DESC`) : [];
-    const items = rows.slice(0, archivePageSize);
+    const items: ArchiveItem[] = rows.slice(0, archivePageSize).map(row => ({ ...row, ...archiveExcerpt(row.excerpt) }));
     return { items, next: rows.length > archivePageSize ? archiveCursor(items.at(-1)!.id, input, userId, cursorKey) : null,
       interrupted: rows.length !== candidates.length };
   });

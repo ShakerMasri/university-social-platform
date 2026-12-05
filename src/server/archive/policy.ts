@@ -7,6 +7,32 @@ export { normalizeArchiveText };
 
 export const archivePageSize = 20;
 export const archiveExcerptLimit = 240;
+/**
+ * Extra code points the query fetches past the limit, so the whole character
+ * (grapheme) that crosses the limit is seen and the cut never splits it.
+ */
+export const archiveExcerptHeadroom = 32;
+const excerptGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/**
+ * Cuts fetched text (at most limit + headroom code points, from PostgreSQL
+ * left(), which counts code points) to at most `archiveExcerptLimit` code
+ * points at a character boundary, so an Arabic letter keeps its marks and an
+ * emoji sequence stays whole. `excerptCut` says whether anything was removed,
+ * so the reader knows the excerpt is not the whole text.
+ */
+export function archiveExcerpt(fetched: string): { excerpt: string; excerptCut: boolean } {
+  if (Array.from(fetched).length <= archiveExcerptLimit) return { excerpt: fetched, excerptCut: false };
+  let excerpt = "", used = 0;
+  for (const { segment } of excerptGraphemes.segment(fetched)) {
+    const size = Array.from(segment).length;
+    if (used + size > archiveExcerptLimit) break;
+    excerpt += segment; used += size;
+  }
+  // A single character longer than the whole limit: fall back to a code-point cut.
+  if (excerpt === "") excerpt = Array.from(fetched).slice(0, archiveExcerptLimit).join("");
+  return { excerpt, excerptCut: true };
+}
 export type ArchiveInput = { query: string; terms: string[]; communityId?: string; type?: PostType; after?: string };
 export function archiveInput(parameters: URLSearchParams): ArchiveInput {
   const keys = [...parameters.keys()];
