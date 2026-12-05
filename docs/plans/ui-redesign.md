@@ -1,6 +1,6 @@
 # UI rebuild — "Clear Campus"
 
-Status: Stage 0 done (2026-11-26); Stage 1 done (2026-11-27, `1cd7eb2`); header count fixes done (2026-11-28, `370567f`); Stage 2 part (c) done (2026-11-28, `2653bc6`, follow-up `30968b7`, pushed), follow-up review P3s, source check and build step done (2026-11-28, session 6, `45cd9fb`, pushed); part (b) done (2026-11-29, session 7, `4361a85` and `fbd5bda`, pushed); part (a) done 2026-11-29 (session 8, `8c515de`, pushed; three reviews, last 0 P1/0 P2/3 P3); part (a) privacy fix done 2026-11-29 (session 9, `77ed57b` and test fix `b85ed9b`, pushed; review 0 P1/0 P2/3 P3, P3-1 fixed); minimatch fix merged and Stage 2 "Done when" check done (2026-11-29, `1f4cdda`, pushed): **Stage 2 done**; Stage 3 part (a) done (2026-11-30, pushed; review 0 P1/1 P2/6 P3, fixed; re-review 0 P1/0 P2/4 P3); Stage 3 part (b) Share done (2026-11-30, `f295f48`, pushed; review 0 P1/1 P2/3 P3, all fixed); return to the page after sign-in done (2026-12-01, `807b433`, pushed; review 0 P1/0 P2/3 P3, all fixed); Stage 3 part (c) Save done (2026-12-01, `2171c1d`, pushed; review 0 P1/0 P2/4 P3, fixes for P3-1 to P3-3 and part of P3-4, rest in Stage 8): **Stage 3 done**; "N new" on one database clock (2026-12-01, `f8b6b9c` and `3b5f769`, pushed; review 0 P1/1 P2/1 P3, P2 fixed); identity run passed on `483bf60` (2026-12-01); Stage 4 people and profiles done (2026-12-02; review 0 P1/0 P2/3 P3, all fixed): **Stage 4 done**; identity run passed on `f8f36a1` (2026-12-02); Stage 5 plan approved (2026-12-02, `54835f5`); checkpoint (a) done (2026-12-02, `301b7db`, pushed; review 0 P1/1 P2/3 P3, all fixed); checkpoint (b) done (2026-12-05, `400be13`, pushed; review 0 P1/2 P2/6 P3, all fixed): **Stage 5 done**; next: Stage 6, archive results and notifications (plan first) · Branch: feat/ui-redesign · Milestone: UI rebuild (after M5-04 closure)
+Status: Stage 0 done (2026-11-26); Stage 1 done (2026-11-27, `1cd7eb2`); header count fixes done (2026-11-28, `370567f`); Stage 2 part (c) done (2026-11-28, `2653bc6`, follow-up `30968b7`, pushed), follow-up review P3s, source check and build step done (2026-11-28, session 6, `45cd9fb`, pushed); part (b) done (2026-11-29, session 7, `4361a85` and `fbd5bda`, pushed); part (a) done 2026-11-29 (session 8, `8c515de`, pushed; three reviews, last 0 P1/0 P2/3 P3); part (a) privacy fix done 2026-11-29 (session 9, `77ed57b` and test fix `b85ed9b`, pushed; review 0 P1/0 P2/3 P3, P3-1 fixed); minimatch fix merged and Stage 2 "Done when" check done (2026-11-29, `1f4cdda`, pushed): **Stage 2 done**; Stage 3 part (a) done (2026-11-30, pushed; review 0 P1/1 P2/6 P3, fixed; re-review 0 P1/0 P2/4 P3); Stage 3 part (b) Share done (2026-11-30, `f295f48`, pushed; review 0 P1/1 P2/3 P3, all fixed); return to the page after sign-in done (2026-12-01, `807b433`, pushed; review 0 P1/0 P2/3 P3, all fixed); Stage 3 part (c) Save done (2026-12-01, `2171c1d`, pushed; review 0 P1/0 P2/4 P3, fixes for P3-1 to P3-3 and part of P3-4, rest in Stage 8): **Stage 3 done**; "N new" on one database clock (2026-12-01, `f8b6b9c` and `3b5f769`, pushed; review 0 P1/1 P2/1 P3, P2 fixed); identity run passed on `483bf60` (2026-12-01); Stage 4 people and profiles done (2026-12-02; review 0 P1/0 P2/3 P3, all fixed): **Stage 4 done**; identity run passed on `f8f36a1` (2026-12-02); Stage 5 plan approved (2026-12-02, `54835f5`); checkpoint (a) done (2026-12-02, `301b7db`, pushed; review 0 P1/1 P2/3 P3, all fixed); checkpoint (b) done (2026-12-05, `400be13`, pushed; review 0 P1/2 P2/6 P3, all fixed): **Stage 5 done**; handoff 2026-12-05 (`9324ab3`): the owner's partner continues from Stage 6 with the same workflow; next: Stage 6, archive results and notifications (plan first) · Branch: feat/ui-redesign · Milestone: UI rebuild (after M5-04 closure)
 
 ## Goal
 
@@ -600,7 +600,7 @@ Each stage is one checkpoint: review, then commit on `feat/ui-redesign`. Main is
 - Checks to run: rewritten `people` suite, plus a notification preferences round-trip.
 - Done when: the directory policy is unchanged and preferences are reachable from Profile.
 
-### Stage 5 — Messages (+ unread tracking)
+### Stage 5 — Messages (+ unread tracking) (done 2026-12-05, `301b7db`, `400be13`)
 - Steps:
   - Two-pane inbox and thread on desktop, one pane on mobile.
   - Request accept/reject, block and retry states; the existing history window behavior.
@@ -779,6 +779,26 @@ Reason for the part (c) growth (+0.3 to +0.4 KiB on routes with post cards): the
 ## Progress log
 
 Newest first; filled by /handoff and /review-checkpoint.
+
+### 2026-12-05 — Session 15 — Handoff: Stage 5 done, partner continues from Stage 6
+- **State:** done · branch `feat/ui-redesign` at `9324ab3` (pushed, level with origin) · uncommitted: this handoff entry only
+- **Done:**
+  - `54835f5`: Stage 5 plan (messages and unread tracking), with the owner's approval and answers.
+  - `301b7db` checkpoint (a): read markers and `lastMessageAt` migration, `markConversationRead()` + `POST /api/conversations/[id]/read`, one unread rule (`unreadWhere()`), newest-first inbox with a `(lastMessageAt, id)` cursor, header messages count; review 0 P1/1 P2/3 P3, all fixed.
+  - `400be13` checkpoint (b): rebuilt Messages pages (`messages/layout.tsx`, `panes.tsx`, `inbox.tsx`, `thread.tsx`, `composer.tsx`), Messages badge (`shell-controls.tsx → MessagesNavLink()`), send catch-up in `service.ts → append()`, one-transaction header (`src/server/header-state.ts`), rewritten `messaging.spec.ts`; review 0 P1/2 P2/6 P3, all fixed.
+  - `9324ab3`: plan and brief record Stage 5 done. Details: the Session 15 entries below.
+- **Decisions (owner):** Stage 5 decisions 1–5 and open points A–C (2026-12-02); send catch-up via the send reply, capped at 50 (2026-12-02); review fixes for both checkpoints; phones load the inbox only when shown (2026-12-05); "Refresh conversations" (2026-12-05); Firebase Cloud Messaging is an M6 item, never the main database or backend, pushes carry no message text; `qa:manual` un-pin is a Stage 8 open item. Handover (2026-12-05): "let him continue as we are going", with the same commands and workflow; the owner sends the partner a start prompt and a short Arabic note (not stored in the repo).
+- **Checks (this session, final code of `400be13`):**
+  - `npm run lint` -> passed; `npm run typecheck` -> passed
+  - `npm test` -> 734 passed, 1 skipped
+  - `npm run db:test` -> 241 passed, 18 skipped
+  - `npm run test:e2e:messaging` -> 49 passed
+  - `npm run test:e2e:identity` -> empty 1, main 278 + 4 skipped, archive 24, messaging 49, feed 31
+  - `npm run test:e2e:shell` -> 66 passed, 3 skipped; `npm run test:e2e:zoom` -> 2 passed
+  - `npm run size:client-js` -> `/messages` 158.4, `/messages/[id]` 163.3 KiB gzip
+  - not run: NVDA, Firefox, Safari, manual EN/AR × themes × widths, forced colours, `qa:manual` (pinned)
+- **Open issues / risks:** the badge does not update while browsing (known limitation); my own messages from another device are not in the send catch-up; `qa:manual` pinned to the M4 checkpoint (un-pin before the Stage 8 manual passes and usability test); the local database container stops after a computer or Docker restart (`npm run db:resume`); a failed run can leave a never-created test database entry in `.cache/m1b/manifest.json` (ask the owner, back up, remove only that entry). The partner's machine needs its own `.cache` database setup and Node 24.21.0 (README).
+- **Next step:** new session (the partner): `/pickup ui-redesign`, then `/plan-feature` for Stage 6 (archive results and notifications: the final Posts tab, the notifications list and header preview, display-time-zone times, the `replies-notifications` suite rewrite with `pressWhenReady`); write the plan and stop for approval.
 
 ### 2026-12-02 — Session 15 (continued) — Stage 5 checkpoint (b) built, awaiting review
 - **State:** built, not committed · branch `feat/ui-redesign` at `301b7db` (checkpoint (a), pushed) · uncommitted: checkpoint (b) code, tests and this entry · next: owner types `/review-checkpoint`.
