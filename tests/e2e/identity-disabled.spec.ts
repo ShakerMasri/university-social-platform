@@ -1,3 +1,4 @@
+import { messagingText } from "../../src/i18n/messaging";
 import { expect, test } from "@playwright/test";
 import { communityText } from "../../src/i18n/communities";
 
@@ -46,7 +47,8 @@ test("ordinary startup leaves synthetic identity disabled", async ({ request, pa
   for (const locale of ["en", "ar"]) for (const path of ["messages", `messages/${id}`]) {
     const reply = await page.goto(`/${locale}/${path}`);
     expect(reply?.headers()["cache-control"]).toContain("no-store");
-    await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+    // The rebuilt page shows a failure state (not a sign-in prompt) with no composer.
+    await expect(page.getByRole("main").getByRole("heading", { name: messagingText[locale as "en" | "ar"].failed, exact: true })).toBeVisible();
     await expect(page.getByRole("textbox")).toHaveCount(0);
   }
   expect((await request.get("/api/notifications/preferences")).status()).toBe(503);

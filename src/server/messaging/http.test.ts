@@ -54,7 +54,7 @@ describe("messaging HTTP boundary", () => {
   });
   it.each(["application/json", "Application/JSON", "aPpLiCaTiOn/JsOn", "application/json; CHARSET=UTF-8", "Application/JSON; charset=UTF-8"])("passes bounded bilingual inert text with equivalent JSON media type %s", async contentType => {
     const body = { body: "مرحبا 😀 <script>inert</script>", requestId: id };
-    vi.mocked(contactPerson).mockResolvedValueOnce({ conversationId: id, messageId: id });
+    vi.mocked(contactPerson).mockResolvedValueOnce({ conversationId: id, messageId: id, createdAt: new Date(), newer: [], more: false, unread: 0 });
     const result = await POST(request(JSON.stringify(body), contentType), context);
     expect(result.status).toBe(200); expect(contactPerson).toHaveBeenCalledWith({}, undefined, id, body);
   });

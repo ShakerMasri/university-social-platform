@@ -95,3 +95,60 @@ export function onCommunitiesChanged(listener: () => void) {
   window.addEventListener(communitiesChangedEvent, listener);
   return () => window.removeEventListener(communitiesChangedEvent, listener);
 }
+
+const messagesUnreadEvent = "usp:messages-unread";
+
+/**
+ * A messaging response just carried the server's unread conversation count
+ * (the inbox page or a read mark). The Messages badge shows it; there is no
+ * polling, so it does not change on its own while browsing (plan C6).
+ */
+export function announceMessagesUnread(count: number) {
+  window.dispatchEvent(new CustomEvent<number>(messagesUnreadEvent, { detail: count }));
+}
+
+export function onMessagesUnread(listener: (count: number) => void) {
+  const handler = (event: Event) => {
+    const count = (event as CustomEvent<unknown>).detail;
+    if (Number.isSafeInteger(count) && (count as number) >= 0) listener(count as number);
+  };
+  window.addEventListener(messagesUnreadEvent, handler);
+  return () => window.removeEventListener(messagesUnreadEvent, handler);
+}
+
+const conversationReadEvent = "usp:conversation-read";
+
+/** The server just accepted my read mark for this conversation: its inbox dot goes. */
+export function announceConversationRead(conversationId: string) {
+  window.dispatchEvent(new CustomEvent<string>(conversationReadEvent, { detail: conversationId }));
+}
+
+export function onConversationRead(listener: (conversationId: string) => void) {
+  const handler = (event: Event) => {
+    const id = (event as CustomEvent<unknown>).detail;
+    if (typeof id === "string") listener(id);
+  };
+  window.addEventListener(conversationReadEvent, handler);
+  return () => window.removeEventListener(conversationReadEvent, handler);
+}
+
+const messagingAccessLostEvent = "usp:messaging-access-lost";
+
+/**
+ * A messaging request was refused with 401 (no live session) or 403 (another
+ * signed-in account, no profile, or a refusal such as a block). Other private
+ * panes must not keep showing what may no longer be this viewer's: on 401 they
+ * clear; on 403 they clear and check again. A 404 (one conversation) is not this.
+ */
+export function announceMessagingAccessLost(status: 401 | 403) {
+  window.dispatchEvent(new CustomEvent<number>(messagingAccessLostEvent, { detail: status }));
+}
+
+export function onMessagingAccessLost(listener: (status: 401 | 403) => void) {
+  const handler = (event: Event) => {
+    const status = (event as CustomEvent<unknown>).detail;
+    if (status === 401 || status === 403) listener(status);
+  };
+  window.addEventListener(messagingAccessLostEvent, handler);
+  return () => window.removeEventListener(messagingAccessLostEvent, handler);
+}

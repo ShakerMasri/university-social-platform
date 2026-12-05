@@ -16,7 +16,8 @@ async function actor(tx: Transaction, token: unknown, requireProfile = false) {
   if (requireProfile && !access.session.user.profile) throw new CommunityError(403);
   return access.session.userId;
 }
-export function authorized<T>(db: PrismaClient, token: unknown, run: (tx: Transaction, userId: string) => Promise<T>, requireProfile = false) {
+export function authorized<T>(db: PrismaClient, token: unknown, run: (tx: Transaction, userId: string) => Promise<T>, requireProfile = false,
+  options?: { timeout: number }) {
   return db.$transaction(async (tx) => {
     const userId = await actor(tx, token, requireProfile);
     const result = await run(tx, userId);
@@ -24,7 +25,7 @@ export function authorized<T>(db: PrismaClient, token: unknown, run: (tx: Transa
     // community lock is awaited. Recheck database time before committing/delivery.
     await actor(tx, token, requireProfile);
     return result;
-  });
+  }, options);
 }
 export async function mutating<T>(db: PrismaClient, token: unknown, run: (tx: Transaction, userId: string) => Promise<T>, requireProfile = false, budget = "m3-community-write") {
   await reserveAttempt(db, token, budget, requireProfile);

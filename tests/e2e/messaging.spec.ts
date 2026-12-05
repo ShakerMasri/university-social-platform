@@ -6,6 +6,8 @@ import { primaryNavLink } from "./shell-navigation";
 import { searchText } from "../../src/i18n/search";
 import { assertDatabaseIdentity, databaseUrl, readManifest } from "../../tools/database/targets";
 import { messagingText } from "../../src/i18n/messaging";
+import { shellText, withUnreadCount } from "../../src/i18n/shell";
+import { formatCount } from "../../src/ui/format-count";
 import { digest, sessionCookie } from "../../src/server/identity/policy";
 import { verifyMessagingRestart } from "./messaging-restart";
 test.use({ trace: "off", screenshot: "off", video: "off" });
@@ -44,15 +46,18 @@ async function seedHistory(conversationId: string, firstId: string, senderId: st
       [randomUUID(), conversationId, senderId, digest(randomUUID()), `History ${index}`, new Date(start + index * 1000)]);
   });
 }
+// Stage 5 panes: the inbox (#conversations) sits beside the open conversation (#conversation).
+const thread = (page: Page) => page.locator("#conversation");
+const inbox = (page: Page) => page.locator("#conversations");
 async function refresh(page: Page, locale: "en" | "ar") {
-  await page.getByRole("button", { name: messagingText[locale].refresh, exact: true }).first().click();
-  await expect(page.locator(".message-history")).toBeVisible();
+  await thread(page).getByRole("button", { name: messagingText[locale].refresh, exact: true }).first().click();
+  await expect(page.locator("#message-history")).toBeVisible();
 }
 async function send(page: Page, locale: "en" | "ar", body: string) {
   const text = messagingText[locale];
   await page.getByLabel(text.body, { exact: true }).fill(body);
   await page.getByRole("button", { name: text.send, exact: true }).focus(); await page.keyboard.press("Enter");
-  await expect(page.locator(".message-composer [role=status]")).toHaveText(text.saved);
+  await expect(page.locator("#message-status")).toHaveText(text.saved);
 }
 test("HTTP boundaries enforce authentication, exact JSON, origin, bounds and private safe errors", async ({ context, browser }) => {
   const other = await browser.newContext(), anonymous = await browser.newContext();
@@ -214,6 +219,7 @@ for (const locale of ["en", "ar"] as const) {
       const mixedId = p.conversationId.replace(/[a-f]/g, (letter, offset: number) => offset % 2 ? letter : letter.toUpperCase());
       await page.goto(`/${locale}/messages/${mixedId}`);
       await expect(page.getByText("Canonical direct-link history", { exact: true })).toBeVisible();
+      await expect(inbox(page).getByRole("link")).toHaveAttribute("aria-current", "page");
       await send(page, locale, "Canonical direct-link reply");
       const history = await (await other.request.get(`/api/conversations/${p.conversationId}/messages`)).json();
       expect(history.items.filter((row: { body: string }) => row.body === "Canonical direct-link reply")).toHaveLength(1);
@@ -233,24 +239,25 @@ for (const locale of ["en", "ar"] as const) {
       });
       const path = destination === "thread" ? `messages/${p.conversationId}` : destination === "inbox" ? "messages" : `people/${peer.directoryId}`;
       await page.goto(`/${locale}/${path}`);
-      await expect(page.getByText(text.expiredView, { exact: true })).toBeVisible();
-      expect(reads).toBe(0); await expect(page.locator(".message-history")).toHaveCount(0);
+      const pane = destination === "inbox" ? inbox(page) : destination === "thread" ? thread(page) : page.getByRole("main");
+      await expect(pane.getByText(text.expiredView, { exact: true })).toBeVisible();
+      expect(reads).toBe(0); await expect(page.locator("#message-history")).toHaveCount(0);
       await expect(page.getByLabel(text.body, { exact: true })).toHaveCount(0);
-      if (destination === "inbox") await expect(page.locator("main .community-list > li")).toHaveCount(0);
+      if (destination === "inbox") await expect(page.locator("#conversations li")).toHaveCount(0);
       await page.evaluate(() => {
         Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
         document.dispatchEvent(new Event("visibilitychange"));
       });
-      await expect(page.getByText(text.expiredView, { exact: true })).toBeVisible(); expect(reads).toBe(0);
+      await expect(pane.getByText(text.expiredView, { exact: true })).toBeVisible(); expect(reads).toBe(0);
       if (destination === "inbox") {
         // The server shell captured the original scope before tab departure;
         // a replacement account must not publish the old account's list.
         await context.clearCookies(); await account(context, "Replacement hidden account");
       }
-      await page.getByRole("button", { name: text.refresh, exact: true }).first().focus(); await page.keyboard.press("Enter");
+      await pane.getByRole("button", { name: destination === "inbox" ? text.refreshInbox : text.refresh, exact: true }).first().focus(); await page.keyboard.press("Enter");
       if (destination === "inbox") {
-        await expect(page.getByText(text.unavailable, { exact: true })).toBeVisible();
-        await expect(page.locator("main .community-list > li")).toHaveCount(0);
+        await expect(inbox(page).getByText(text.unavailable, { exact: true })).toBeVisible();
+        await expect(page.locator("#conversations li")).toHaveCount(0);
       } else if (destination === "thread") {
         await expect(page.getByText("Initially hidden private history", { exact: true })).toBeVisible();
         await expect(page.getByLabel(text.body, { exact: true })).toBeVisible();
@@ -272,17 +279,17 @@ for (const locale of ["en", "ar"] as const) {
       await page.getByRole("button", { name: text.send, exact: true }).focus(); await page.keyboard.press("Enter");
       await expect(page).toHaveURL(/\/messages\/[a-f0-9-]+$/);
       const id = page.url().split("/").at(-1)!;
-      await expect(page.getByText(text.pending, { exact: true })).toBeVisible();
+      await expect(thread(page).getByText(text.outgoing, { exact: true })).toBeVisible();
       for (let i = 2; i <= 5; i++) await send(page, locale, `رسالة ${i}`);
       await expect(page.getByRole("button", { name: text.send, exact: true })).toBeDisabled();
       const receiver = await other.newPage(); await receiver.goto(`/${locale}/messages`);
-      await expect(receiver.getByText(text.incoming, { exact: true })).toBeVisible();
+      await expect(inbox(receiver).getByText(text.incoming, { exact: true })).toBeVisible();
       await receiver.locator(`a[href='/${locale}/messages/${id}']`).click();
       await expect(receiver.getByRole("button", { name: text.send, exact: true })).toBeDisabled();
       await receiver.getByRole("button", { name: text.block, exact: true }).click(); await refresh(receiver, locale);
       await expect(receiver.getByRole("button", { name: text.accept, exact: true })).toHaveCount(0);
       await receiver.getByRole("button", { name: text.reject, exact: true }).focus(); await receiver.keyboard.press("Enter"); await refresh(receiver, locale);
-      await expect(receiver.getByText(text.rejected, { exact: true })).toBeVisible();
+      await expect(thread(receiver).getByText(text.rejectedState, { exact: true })).toBeVisible();
       await receiver.getByRole("button", { name: text.unblock, exact: true }).click(); await refresh(receiver, locale);
       await receiver.getByRole("button", { name: text.accept, exact: true }).focus(); await receiver.keyboard.press("Enter"); await refresh(receiver, locale);
       await send(receiver, locale, "Accepted reply رد بعد القبول");
@@ -291,13 +298,126 @@ for (const locale of ["en", "ar"] as const) {
       expect(await page.evaluate(() => (window as Window & { messageXSS?: number }).messageXSS)).toBeUndefined();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       if (locale === "ar") await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
-      await expect(page.locator(".message-history [dir=auto]").first()).toBeVisible();
+      await expect(page.locator("#message-history [dir=auto]").first()).toBeVisible();
       await receiver.getByRole("button", { name: text.block, exact: true }).click();
       await page.getByLabel(text.body, { exact: true }).fill("Denied after a peer block");
       await page.getByRole("button", { name: text.send, exact: true }).click();
-      await expect(page.getByText(text.unavailable, { exact: true })).toBeVisible();
-      await expect(page.locator(".message-history")).toHaveCount(0);
-      await page.reload(); await expect(page.locator(".message-history")).toBeVisible();
+      await expect(thread(page).getByText(text.unavailable, { exact: true })).toBeVisible();
+      await expect(page.locator("#message-history")).toHaveCount(0);
+      await page.reload(); await expect(page.locator("#message-history")).toBeVisible();
+    } finally { await other.close(); }
+  });
+  test(`${locale}: an unread conversation shows on the Messages badge and in the inbox until opened`, async ({ context, page, browser }) => {
+    const other = await browser.newContext(), text = messagingText[locale], shell = shellText[locale], peerName = `Badge peer ${randomUUID().slice(0, 8)}`;
+    try {
+      const reader = await account(context); await account(other, peerName);
+      const p = await contact(other, reader.directoryId, input("Unread request طلب"));
+      const unreadName = withUnreadCount(shell.messagesUnread, 1, locale);
+      await page.goto(`/${locale}`);
+      // Side navigation and mobile bar carry the same name; the visible number uses the locale's digits.
+      const badgeLink = primaryNavLink(page, locale, unreadName);
+      await expect(badgeLink).toBeVisible();
+      await expect(badgeLink.getByText(formatCount(1, locale), { exact: true })).toBeVisible();
+      // The mobile bar is hidden at this width but carries the same name.
+      await expect(page.getByRole("navigation", { name: shell.mobileNavigation, exact: true, includeHidden: true }).getByRole("link", { name: unreadName, exact: true, includeHidden: true })).toHaveCount(1);
+      await badgeLink.focus(); await page.keyboard.press("Enter");
+      await expect(page).toHaveURL(`${origin}/${locale}/messages`);
+      // The hidden ", unread" follows the name (the browser adds a space before the comma).
+      const row = inbox(page).getByRole("link", { name: new RegExp(`${peerName}\\s*${text.separator.trim()}\\s*${text.unreadMarker}`) });
+      await expect(row).toBeVisible();
+      const marked = page.waitForResponse(response => response.url().endsWith(`/api/conversations/${p.conversationId}/read`) && response.request().method() === "POST");
+      await row.focus(); await page.keyboard.press("Enter");
+      expect((await marked).status()).toBe(200);
+      await expect(thread(page).getByText("Unread request طلب", { exact: true })).toBeVisible();
+      await expect(primaryNavLink(page, locale, shell.messages)).toBeVisible();
+      await expect(inbox(page).getByRole("link", { name: new RegExp(text.unreadMarker) })).toHaveCount(0);
+      await expect(inbox(page).getByRole("link", { name: new RegExp(peerName) })).toHaveAttribute("aria-current", "page");
+      await page.goBack(); await expect(page).toHaveURL(`${origin}/${locale}/messages`);
+      await expect(primaryNavLink(page, locale, shell.messages)).toBeVisible();
+      await page.reload();
+      await expect(primaryNavLink(page, locale, shell.messages)).toBeVisible();
+      await expect(inbox(page).getByRole("link", { name: new RegExp(peerName) })).toBeVisible();
+      await expect(inbox(page).getByRole("link", { name: new RegExp(text.unreadMarker) })).toHaveCount(0);
+    } finally { await other.close(); }
+  });
+  test(`${locale}: a message that arrives while I type appears after my send, and past 50 the thread asks for a refresh`, async ({ context, page, browser }) => {
+    const other = await browser.newContext(), text = messagingText[locale];
+    try {
+      await account(context); const peer = await account(other), p = await contact(context, peer.directoryId, input("Opening message"));
+      expect((await other.request.put(`/api/conversations/${p.conversationId}/request`, { headers, data: { decision: "accept" } })).status()).toBe(200);
+      await page.goto(`/${locale}/messages/${p.conversationId}`); await expect(page.locator("#message-history li")).toHaveCount(1);
+      expect((await other.request.post(`/api/conversations/${p.conversationId}/messages`, { headers, data: input("Arrived while typing وصلت") })).status()).toBe(200);
+      // The inbox learns of it: the badge shows 1 and the row is unread.
+      await inbox(page).getByRole("button", { name: text.refreshInbox, exact: true }).click();
+      await expect(primaryNavLink(page, locale, withUnreadCount(shellText[locale].messagesUnread, 1, locale))).toBeVisible();
+      await expect(inbox(page).getByRole("link", { name: new RegExp(text.unreadMarker) })).toHaveCount(1);
+      await send(page, locale, "My reply ردي");
+      const bodies = await page.locator("#message-history li [dir=auto]").allTextContents();
+      expect(bodies).toEqual(["Opening message", "Arrived while typing وصلت", "My reply ردي"]);
+      await expect(thread(page).getByText(text.newMessagesMaybe, { exact: true })).toHaveCount(0);
+      // The send marked the conversation read for me: the badge and the dot clear (review P3-5).
+      await expect(primaryNavLink(page, locale, shellText[locale].messages)).toBeVisible();
+      await expect(inbox(page).getByRole("link", { name: new RegExp(text.unreadMarker) })).toHaveCount(0);
+      // 51 newer messages from the other person: the reply carries 50 and the thread asks for a refresh.
+      await fixture(async client => {
+        for (let i = 1; i <= 51; i++) await client.query('INSERT INTO "DirectMessage" (id,"conversationId","senderId","submissionKey",body,"createdAt") VALUES ($1,$2,$3,$4,$5,clock_timestamp()+($6||\' milliseconds\')::interval)',
+          [randomUUID(), p.conversationId, peer.id, digest(randomUUID()), `Burst ${i}`, String(i)]);
+      });
+      await send(page, locale, "Reply after a burst");
+      await expect(thread(page).getByText(text.newMessagesMaybe, { exact: true })).toBeVisible();
+      await expect(thread(page).getByText(text.recent, { exact: true })).toBeVisible();
+      await expect(page.getByText("Burst 1", { exact: true })).toHaveCount(0);
+      await refresh(page, locale);
+      await expect(page.getByText("Burst 51", { exact: true })).toBeVisible();
+      await expect(thread(page).getByText(text.newMessagesMaybe, { exact: true })).toHaveCount(0);
+    } finally { await other.close(); }
+  });
+  test(`${locale}: a refused or failed read mark shows nothing and leaves the conversation unread`, async ({ context, page, browser }) => {
+    const other = await browser.newContext(), text = messagingText[locale], shell = shellText[locale], peerName = `Mark peer ${randomUUID().slice(0, 8)}`;
+    try {
+      const reader = await account(context); await account(other, peerName);
+      const p = await contact(other, reader.directoryId, input("Mark refused"));
+      for (const status of [429, 503]) {
+        await page.route(`**/api/conversations/${p.conversationId}/read`, route => route.fulfill({ status, contentType: "application/json", body: '{"ok":false}' }));
+        const marked = page.waitForResponse(response => response.url().endsWith(`/api/conversations/${p.conversationId}/read`));
+        await page.goto(`/${locale}/messages/${p.conversationId}`);
+        expect((await marked).status()).toBe(status);
+        await expect(thread(page).getByText("Mark refused", { exact: true })).toBeVisible();
+        for (const message of [text.rate, text.failed, text.unavailable]) await expect(thread(page).getByText(message, { exact: true })).toHaveCount(0);
+        await expect(page.getByLabel(text.body, { exact: true })).toBeVisible();
+        await expect(primaryNavLink(page, locale, withUnreadCount(shell.messagesUnread, 1, locale))).toBeVisible();
+        await expect(inbox(page).getByRole("link", { name: new RegExp(peerName) })).toHaveAccessibleName(new RegExp(text.unreadMarker));
+        await page.unroute(`**/api/conversations/${p.conversationId}/read`);
+      }
+      // The next open tries again and succeeds.
+      await page.reload(); await expect(primaryNavLink(page, locale, shell.messages)).toBeVisible();
+    } finally { await other.close(); }
+  });
+  test(`${locale}: on a phone a conversation opened directly loads only itself, and focus follows the pane shown`, async ({ context, page, browser }) => {
+    const other = await browser.newContext(), text = messagingText[locale];
+    try {
+      await account(context); const peer = await account(other), p = await contact(context, peer.directoryId, input("Phone conversation"));
+      let lists = 0, histories = 0;
+      page.on("request", request => {
+        if (request.method() !== "GET") return;
+        const path = new URL(request.url()).pathname;
+        if (path === "/api/conversations") lists++;
+        if (path === `/api/conversations/${p.conversationId}/messages`) histories++;
+      });
+      await page.setViewportSize({ width: 375, height: 800 });
+      await page.goto(`/${locale}/messages/${p.conversationId}`);
+      await expect(thread(page).getByText("Phone conversation", { exact: true })).toBeVisible();
+      await expect(inbox(page)).toHaveCount(0);
+      expect({ lists, histories }).toEqual({ lists: 0, histories: 1 });
+      await thread(page).getByRole("link", { name: text.back, exact: true }).focus(); await page.keyboard.press("Enter");
+      await expect(page).toHaveURL(`${origin}/${locale}/messages`);
+      await expect(inbox(page)).toBeFocused();
+      await expect(page.locator("#conversations li")).toHaveCount(1); expect(lists).toBe(1);
+      await inbox(page).getByRole("link").focus(); await page.keyboard.press("Enter");
+      await expect(thread(page).getByText("Phone conversation", { exact: true })).toBeVisible();
+      await expect(thread(page)).toBeFocused();
+      expect(lists).toBe(1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     } finally { await other.close(); }
   });
   test(`${locale}: lost send response preserves the original request and explicit retry confirms only one message`, async ({ context, page, browser }) => {
@@ -305,7 +425,7 @@ for (const locale of ["en", "ar"] as const) {
     try {
       await account(context); const target = await account(other), p = await contact(context, target.directoryId);
       for (let i = 0; i < 3; i++) expect((await context.request.post(`/api/conversations/${p.conversationId}/messages`, { headers, data: input(`Before fifth ${i}`) })).status()).toBe(200);
-      await page.goto(`/${locale}/messages/${p.conversationId}`); await expect(page.locator(".message-history")).toBeVisible();
+      await page.goto(`/${locale}/messages/${p.conversationId}`); await expect(page.locator("#message-history")).toBeVisible();
       let intercepted = false; const attempts: string[] = [];
       await page.route(`**/api/conversations/${p.conversationId}/messages`, async route => {
         if (route.request().method() === "POST") attempts.push((route.request().postDataJSON() as { requestId: string }).requestId);
@@ -314,14 +434,16 @@ for (const locale of ["en", "ar"] as const) {
       });
       const body = "Ambiguous send رسالة";
       await page.getByLabel(text.body, { exact: true }).fill(body);
-      await page.locator(".message-composer form").evaluate((form: HTMLFormElement) => { form.requestSubmit(); form.requestSubmit(); });
+      await page.locator("form:has(#message-body)").evaluate((form: HTMLFormElement) => { form.requestSubmit(); form.requestSubmit(); });
       await expect(page.getByText(text.uncertain, { exact: true })).toBeVisible();
+      // A lost reply may have hidden newer messages: say so, with no error (plan C6).
+      await expect(thread(page).getByText(text.newMessagesMaybe, { exact: true })).toBeVisible();
       expect(attempts).toHaveLength(1);
       await refresh(page, locale); // The fifth slot is now used; identical retries remain authorized.
       await expect(page.getByLabel(text.body, { exact: true })).toHaveValue(body);
       await expect(page.getByLabel(text.body, { exact: true })).toHaveAttribute("readonly", "");
       await page.getByRole("button", { name: text.retrySend, exact: true }).focus(); await page.keyboard.press("Enter");
-      await expect(page.locator(".message-composer [role=status]")).toHaveText(text.saved);
+      await expect(page.locator("#message-status")).toHaveText(text.saved);
       expect(attempts).toHaveLength(2); expect(new Set(attempts).size).toBe(1);
       const messages = await other.request.get(`/api/conversations/${p.conversationId}/messages`);
       expect((await messages.json()).items.filter((row: { body: string }) => row.body === body)).toHaveLength(1);
@@ -343,7 +465,7 @@ for (const locale of ["en", "ar"] as const) {
       await expect(page.getByText(text.uncertain, { exact: true })).toBeVisible();
       await page.getByRole("button", { name: text.retrySend, exact: true }).click();
       await expect(page).toHaveURL(/\/messages\/[a-f0-9-]+$/);
-      await expect(page.locator(".message-history > li")).toHaveCount(1);
+      await expect(page.locator("#message-history li")).toHaveCount(1);
       const list = await other.request.get("/api/conversations"); expect((await list.json()).items).toHaveLength(1);
     } finally { await other.close(); }
   });
@@ -351,7 +473,7 @@ for (const locale of ["en", "ar"] as const) {
     const other = await browser.newContext(), text = messagingText[locale];
     try {
       await account(context); const peer = await account(other), p = await contact(context, peer.directoryId);
-      await page.goto(`/${locale}/messages/${p.conversationId}`); await expect(page.locator(".message-history")).toBeVisible();
+      await page.goto(`/${locale}/messages/${p.conversationId}`); await expect(page.locator("#message-history")).toBeVisible();
       let held = false;
       await page.route(`**/api/conversations/${p.conversationId}/messages`, async route => {
         if (route.request().method() !== "POST" || held) { await route.continue(); return; }
@@ -362,11 +484,11 @@ for (const locale of ["en", "ar"] as const) {
       await expect(page.getByText(text.uncertain, { exact: true })).toBeVisible();
       // Controlled browser lifecycle signal; this is not an observed bfcache hit.
       await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
-      await expect(page.locator(".message-history")).toHaveCount(0); await expect(page.getByLabel(text.body, { exact: true })).toHaveCount(0);
+      await expect(page.locator("#message-history")).toHaveCount(0); await expect(page.getByLabel(text.body, { exact: true })).toHaveCount(0);
       await refresh(page, locale);
       await expect(page.getByLabel(text.body, { exact: true })).toHaveValue("Retained ambiguous draft");
       await page.getByRole("button", { name: text.retrySend, exact: true }).click();
-      await expect(page.locator(".message-composer [role=status]")).toHaveText(text.saved);
+      await expect(page.locator("#message-status")).toHaveText(text.saved);
       const rows = await (await other.request.get(`/api/conversations/${p.conversationId}/messages`)).json();
       expect(rows.items.filter((row: { body: string }) => row.body === "Retained ambiguous draft")).toHaveLength(1);
     } finally { await other.close(); }
@@ -378,8 +500,12 @@ for (const locale of ["en", "ar"] as const) {
       await page.goto(`/${locale}/messages/${p.conversationId}`); await expect(page.getByText("Private historical message", { exact: true })).toBeVisible();
       await page.getByLabel(text.body, { exact: true }).fill("Private draft");
       await fixture(client => client.query('UPDATE "Session" SET "revokedAt"=now() WHERE "userId"=$1', [actor.id]));
-      await page.getByRole("button", { name: text.refresh, exact: true }).first().click();
-      await expect(page.getByText(text.unavailable, { exact: true })).toBeVisible();
+      await expect(page.locator("#conversations li")).toHaveCount(1);
+      await thread(page).getByRole("button", { name: text.refresh, exact: true }).first().click();
+      await expect(thread(page).getByText(text.unavailable, { exact: true })).toBeVisible();
+      // The inbox beside the thread clears too (review P2-1).
+      await expect(page.locator("#conversations li")).toHaveCount(0);
+      await expect(inbox(page).getByText(text.unavailable, { exact: true })).toBeVisible();
       await expect(page.getByText("Private historical message", { exact: true })).toHaveCount(0);
       await expect(page.getByLabel(text.body, { exact: true })).toHaveCount(0);
       await expect(page.getByText(text.emptyHistory, { exact: true })).toHaveCount(0);
@@ -407,7 +533,7 @@ for (const locale of ["en", "ar"] as const) {
       }, { id: p.conversationId, kind });
       await page.goto(`/${locale}/messages/${p.conversationId}`);
       if (kind === "send") {
-        await expect(page.locator(".message-history")).toBeVisible();
+        await expect(page.locator("#message-history")).toBeVisible();
         await page.getByLabel(text.body, { exact: true }).fill("Obsolete send acknowledgement");
         await page.getByRole("button", { name: text.send, exact: true }).click();
       }
@@ -416,7 +542,7 @@ for (const locale of ["en", "ar"] as const) {
       await expect(page).toHaveURL(`${origin}/${locale}/messages`);
       await page.evaluate(() => (window as Window & { messageGate?: { release(): void } }).messageGate?.release());
       await expect(page.getByRole("link", { name: /^Member / })).toBeVisible();
-      await expect(page.locator(".message-history")).toHaveCount(0);
+      await expect(page.locator("#message-history")).toHaveCount(0);
       await expect(page.getByLabel(text.body, { exact: true })).toHaveCount(0);
       await expect(page).toHaveURL(`${origin}/${locale}/messages`);
     } finally { await other.close(); }
@@ -447,9 +573,12 @@ for (const locale of ["en", "ar"] as const) {
         if (failNext) { failNext = false; await route.fulfill({ status: 503, contentType: "application/json", body: '{"ok":false}' }); }
         else await route.continue();
       });
+      let marks = 0;
+      page.on("request", request => { if (request.method() === "POST" && request.url().endsWith(`/api/conversations/${p.conversationId}/read`)) marks++; });
       await page.goto(`/${locale}/messages/${p.conversationId}`);
       const box = page.getByRole("region", { name: text.history, exact: true });
-      await expect(page.locator(".message-history > li")).toHaveCount(20);
+      await expect(page.locator("#message-history li")).toHaveCount(20);
+      await expect.poll(() => marks).toBe(1);
       await expect(page.getByText("History 64", { exact: true })).toBeInViewport();
       await expect(page.getByText("History 0", { exact: true })).toHaveCount(0);
       expect(await box.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop < 2)).toBe(true);
@@ -465,24 +594,25 @@ for (const locale of ["en", "ar"] as const) {
         return { id: row.dataset.messageId!, offset: row.getBoundingClientRect().top - top };
       });
       gate.resolve();
-      await expect(page.locator(".message-history > li")).toHaveCount(40);
+      await expect(page.locator("#message-history li")).toHaveCount(40);
       await expect.poll(async () => Math.abs(await box.evaluate((element, saved) => element.querySelector(`[data-message-id="${saved.id}"]`)!.getBoundingClientRect().top - element.getBoundingClientRect().top - saved.offset, anchor))).toBeLessThan(2);
       expect(olderReads).toBe(1);
       failNext = true;
       await box.evaluate(element => { element.scrollTop = 150; });
       await box.hover(); await page.mouse.wheel(0, -80);
-      await expect(page.getByText(text.failed, { exact: true })).toBeVisible();
-      await expect(page.locator(".message-history > li")).toHaveCount(40);
+      await expect(thread(page).getByText(text.olderFailed, { exact: true })).toBeVisible();
+      await expect(page.locator("#message-history li")).toHaveCount(40);
       await page.mouse.wheel(0, -500);
       await expect(older).toBeInViewport();
       await page.waitForTimeout(200); // Observe that a failed automatic read does not retry itself.
       expect(olderReads).toBe(2);
       await page.getByRole("button", { name: text.more, exact: true }).focus(); await page.keyboard.press("Enter");
-      await expect(page.locator(".message-history > li")).toHaveCount(60); await expect(box).toBeFocused();
+      await expect(page.locator("#message-history li")).toHaveCount(60); await expect(box).toBeFocused();
+      expect(marks).toBe(1); // Older pages never mark read (AC 6).
       await fixture(client => client.query('UPDATE "Session" SET "revokedAt"=now() WHERE "userId"=$1', [actor.id]));
       await page.getByRole("button", { name: text.more, exact: true }).click();
-      await expect(page.getByText(text.unavailable, { exact: true })).toBeVisible();
-      await expect(page.locator(".message-history")).toHaveCount(0); await expect(page.getByLabel(text.body, { exact: true })).toHaveCount(0);
+      await expect(thread(page).getByText(text.unavailable, { exact: true })).toBeVisible();
+      await expect(page.locator("#message-history")).toHaveCount(0); await expect(page.getByLabel(text.body, { exact: true })).toHaveCount(0);
     } finally { gate.resolve(); await other.close(); }
   });
   test(`${locale}: history paging, unavailable reads and explicit retry retain truthful loading and empty states`, async ({ context, page, browser }) => {
@@ -492,18 +622,18 @@ for (const locale of ["en", "ar"] as const) {
       expect((await other.request.put(`/api/conversations/${p.conversationId}/request`, { headers, data: { decision: "accept" } })).status()).toBe(200);
       for (let i = 0; i < 20; i++) expect((await context.request.post(`/api/conversations/${p.conversationId}/messages`, { headers, data: input(`Paged message ${i}`) })).status()).toBe(200);
       await page.goto(`/${locale}/messages/${p.conversationId}`);
-      await expect(page.locator(".message-history > li")).toHaveCount(20);
+      await expect(page.locator("#message-history li")).toHaveCount(20);
       await page.getByRole("button", { name: text.more, exact: true }).focus(); await page.keyboard.press("Enter");
-      await expect(page.locator(".message-history > li")).toHaveCount(21);
+      await expect(page.locator("#message-history li")).toHaveCount(21);
       await expect(page.getByText("Paged message 19", { exact: true })).toBeVisible();
       await expect(page.getByRole("button", { name: text.more, exact: true })).toHaveCount(0);
       await page.route(`**/api/conversations/${p.conversationId}/messages`, route => route.fulfill({ status: 503, contentType: "application/json", body: '{"ok":false}' }));
-      await page.getByRole("button", { name: text.refresh, exact: true }).first().click();
-      await expect(page.getByText(text.failed, { exact: true })).toBeVisible();
-      await expect(page.locator(".message-history")).toHaveCount(0); await expect(page.getByText(text.emptyHistory, { exact: true })).toHaveCount(0);
+      await thread(page).getByRole("button", { name: text.refresh, exact: true }).first().click();
+      await expect(thread(page).getByText(text.failed, { exact: true })).toBeVisible();
+      await expect(page.locator("#message-history")).toHaveCount(0); await expect(page.getByText(text.emptyHistory, { exact: true })).toHaveCount(0);
       await page.unroute(`**/api/conversations/${p.conversationId}/messages`);
-      await page.getByRole("button", { name: text.refresh, exact: true }).first().focus(); await page.keyboard.press("Enter");
-      await expect(page.locator(".message-history > li")).toHaveCount(20);
+      await thread(page).getByRole("button", { name: text.refresh, exact: true }).first().focus(); await page.keyboard.press("Enter");
+      await expect(page.locator("#message-history li")).toHaveCount(20);
     } finally { await other.close(); }
   });
   test(`${locale}: conversation paging and account switching do not restore another account's snapshots`, async ({ context, page }) => {
@@ -518,12 +648,12 @@ for (const locale of ["en", "ar"] as const) {
       return rows;
     });
     for (const peer of peers) await contact(context, peer);
-    await page.goto(`/${locale}/messages`); await expect(page.locator("main .community-list > li")).toHaveCount(20);
+    await page.goto(`/${locale}/messages`); await expect(page.locator("#conversations li")).toHaveCount(20);
     await page.getByRole("button", { name: text.next, exact: true }).focus(); await page.keyboard.press("Enter");
-    await expect(page.locator("main .community-list > li")).toHaveCount(1);
+    await expect(page.locator("#conversations li")).toHaveCount(1);
     await context.clearCookies(); await account(context, "Replacement account");
-    await page.getByRole("button", { name: text.refresh, exact: true }).first().click();
-    await expect(page.getByText(text.unavailable, { exact: true })).toBeVisible(); await expect(page.locator("main .community-list > li")).toHaveCount(0);
+    await inbox(page).getByRole("button", { name: text.refreshInbox, exact: true }).first().click();
+    await expect(inbox(page).getByText(text.unavailable, { exact: true })).toBeVisible(); await expect(page.locator("#conversations li")).toHaveCount(0);
     await page.reload(); await expect(page.getByText(text.empty, { exact: true })).toBeVisible();
   });
   test(`${locale}: an old draft cannot be submitted by a different participant after a cookie account switch`, async ({ context, page, browser }) => {
@@ -531,13 +661,17 @@ for (const locale of ["en", "ar"] as const) {
     try {
       await account(context); const peer = await account(other), p = await contact(context, peer.directoryId);
       expect((await other.request.put(`/api/conversations/${p.conversationId}/request`, { headers, data: { decision: "accept" } })).status()).toBe(200);
-      await page.goto(`/${locale}/messages/${p.conversationId}`); await expect(page.locator(".message-history")).toBeVisible();
+      await page.goto(`/${locale}/messages/${p.conversationId}`); await expect(page.locator("#message-history")).toBeVisible();
+      await expect(page.locator("#conversations li")).toHaveCount(1);
       await page.getByLabel(text.body, { exact: true }).fill("Original account's private draft");
       const session = (await other.cookies()).find(cookie => cookie.name === sessionCookie); expect(Boolean(session)).toBe(true);
       await context.clearCookies(); await context.addCookies([session!]);
       await page.getByRole("button", { name: text.send, exact: true }).click();
-      await expect(page.getByText(text.unavailable, { exact: true })).toBeVisible();
+      await expect(thread(page).getByText(text.unavailable, { exact: true })).toBeVisible();
       await expect(page.getByLabel(text.body, { exact: true })).toHaveCount(0);
+      // The original account's conversation list goes too (review P2-1).
+      await expect(page.locator("#conversations li")).toHaveCount(0);
+      await expect(inbox(page).getByText(text.unavailable, { exact: true })).toBeVisible();
       const history = await (await other.request.get(`/api/conversations/${p.conversationId}/messages`)).json();
       expect(history.items).toHaveLength(1);
     } finally { await other.close(); }
@@ -579,16 +713,16 @@ test("long older-history browsing stays bounded and can return to the latest mes
     expect((await other.request.put(`/api/conversations/${p.conversationId}/request`, { headers, data: { decision: "accept" } })).status()).toBe(200);
     await seedHistory(p.conversationId, p.messageId, actor.id, 225);
     await page.goto(`/en/messages/${p.conversationId}`);
-    await expect(page.locator(".message-history > li")).toHaveCount(20);
+    await expect(page.locator("#message-history li")).toHaveCount(20);
     for (let batch = 1; batch <= 11; batch++) {
       await page.getByRole("button", { name: text.more, exact: true }).focus(); await page.keyboard.press("Enter");
-      await expect(page.locator(".message-history > li").first().locator("p").last()).toHaveText(`History ${Math.max(0, 225 - (batch + 1) * 20)}`);
+      await expect(page.locator("#message-history li").first().locator("p").last()).toHaveText(`History ${Math.max(0, 225 - (batch + 1) * 20)}`);
     }
-    await expect(page.locator(".message-history > li")).toHaveCount(200);
+    await expect(page.locator("#message-history li")).toHaveCount(200);
     await expect(page.getByRole("button", { name: text.more, exact: true })).toHaveCount(0);
     await expect(page.getByText(text.newerOutside, { exact: false })).toBeVisible();
     await page.getByRole("button", { name: text.latest, exact: true }).click();
-    await expect(page.locator(".message-history > li")).toHaveCount(20);
+    await expect(page.locator("#message-history li")).toHaveCount(20);
     await expect(page.getByText("History 224", { exact: true })).toBeInViewport();
   } finally { await other.close(); }
 });

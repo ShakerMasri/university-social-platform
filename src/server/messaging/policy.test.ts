@@ -112,3 +112,13 @@ describe("inbox cursor", () => {
     }
   });
 });
+
+describe("shown message on send", () => {
+  it("accepts an optional id of the newest shown message, normalized to lower case", () => {
+    expect(messageInput({ requestId, body: "x", after: otherId.toUpperCase() })).toEqual({ requestId, body: "x", after: otherId });
+    expect(messageInput({ requestId, body: "x" })).toEqual({ requestId, body: "x" });
+  });
+  it("refuses a malformed shown-message id", () => {
+    for (const after of [null, "", "x", 1, [otherId], { id: otherId }]) expect(() => messageInput({ requestId, body: "x", after })).toThrow();
+  });
+});

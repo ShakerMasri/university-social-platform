@@ -1,5 +1,5 @@
 import { communityId } from "@/server/communities/policy";
-import { conversationCursorPattern, messageBodyLimit, messagePageSize, pendingMessageLimit } from "@/server/messaging/policy";
+import { conversationCursorPattern, messageBodyLimit, messagePageSize, pendingMessageLimit, sendCatchUpLimit, unreadConversationLimit } from "@/server/messaging/policy";
 export type Conversation = {
   id: string; state: "PENDING" | "ACCEPTED" | "REJECTED"; initiatedByMe: boolean;
   peer: { directoryId: string; displayName: string } | null;
@@ -7,7 +7,11 @@ export type Conversation = {
   canSend: boolean; canAccept: boolean; canReject: boolean;
 };
 export type Message = { id: string; body: string; mine: boolean; createdAt: string };
-export type ConversationPage = { scope: string; items: Conversation[]; next: string | null };
+/** An inbox row: the conversation, whether it is unread for me, and its newest message time. */
+export type InboxRow = Conversation & { unread: boolean; activeAt: string };
+export type ConversationPage = { scope: string; items: InboxRow[]; next: string | null; unread: number };
+/** A send's acknowledgement, with the other person's newer messages (plan C6). */
+export type SendReply = { conversationId: string; messageId: string; createdAt: string; newer: Message[]; more: boolean; unread: number };
 export type History = Conversation & { scope: string; items: Message[]; next: string | null };
 export function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid messaging response");
@@ -34,16 +38,40 @@ function inboxCursor(value: unknown) {
   if (typeof value !== "string" || !conversationCursorPattern.test(value)) throw new Error("Invalid conversation cursor");
   return value;
 }
+function time(value: unknown) {
+  if (typeof value !== "string" || !Number.isFinite(new Date(value).getTime())) throw new Error("Invalid time");
+  return value;
+}
+function count(value: unknown, limit: number) {
+  if (!Number.isSafeInteger(value) || (value as number) < 0 || (value as number) > limit) throw new Error("Invalid count");
+  return value as number;
+}
 export function conversationPage(value: unknown): ConversationPage {
   const parsed = page(value, inboxCursor);
-  return { scope: parsed.scope, next: parsed.next, items: parsed.items.map(conversation) };
+  return { scope: parsed.scope, next: parsed.next, unread: count(parsed.row.unread, unreadConversationLimit), items: parsed.items.map(item => {
+    const row = record(item);
+    if (typeof row.unread !== "boolean") throw new Error("Invalid conversation");
+    return { ...conversation(row), unread: row.unread, activeAt: time(row.activeAt) };
+  }) };
+}
+function message(value: unknown): Message {
+  const row = record(value);
+  if (typeof row.body !== "string" || Array.from(row.body).length > messageBodyLimit || typeof row.mine !== "boolean") throw new Error("Invalid message");
+  return { id: communityId(row.id), body: row.body, mine: row.mine, createdAt: time(row.createdAt) };
+}
+export function sendReply(value: unknown): SendReply {
+  const row = record(value);
+  if (!Array.isArray(row.newer) || row.newer.length > sendCatchUpLimit || typeof row.more !== "boolean") throw new Error("Invalid send acknowledgement");
+  const newer = row.newer.map(message);
+  if (newer.some(item => item.mine)) throw new Error("Invalid send acknowledgement");
+  return { conversationId: communityId(row.conversationId), messageId: communityId(row.messageId), createdAt: time(row.createdAt), newer, more: row.more,
+    unread: count(row.unread, unreadConversationLimit) };
+}
+/** The mark-read reply: only the caller's new unread conversation count. */
+export function readReply(value: unknown) {
+  return count(record(value).unread, unreadConversationLimit);
 }
 export function historyPage(value: unknown): History {
   const parsed = page(value);
-  return { ...conversation(parsed.row), scope: parsed.scope, next: parsed.next, items: parsed.items.map(value => {
-    const row = record(value);
-    if (typeof row.body !== "string" || Array.from(row.body).length > messageBodyLimit || typeof row.mine !== "boolean" ||
-      typeof row.createdAt !== "string" || !Number.isFinite(new Date(row.createdAt).getTime())) throw new Error("Invalid message");
-    return { id: communityId(row.id), body: row.body, mine: row.mine, createdAt: row.createdAt };
-  }) };
+  return { ...conversation(parsed.row), scope: parsed.scope, next: parsed.next, items: parsed.items.map(message) };
 }

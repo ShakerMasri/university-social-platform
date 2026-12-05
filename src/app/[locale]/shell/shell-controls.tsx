@@ -4,15 +4,16 @@ import Form from "next/form";
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import type { Locale } from "@/i18n/locales";
-import { shellText } from "@/i18n/shell";
+import { shellText, withUnreadCount } from "@/i18n/shell";
 import { useHydrated } from "@/app/use-hydrated";
 import { BookmarkIcon, CommunitiesIcon, HomeIcon, MessageIcon, MoreIcon, SearchIcon } from "@/ui/icons";
 import { Avatar } from "@/ui/components/avatar";
 import { Menu } from "@/ui/components/menu";
+import { CountBadge } from "@/ui/components/badge";
 import { useToast } from "@/ui/components/toast";
 import { postIdentity } from "../identity-client";
 import { announceSessionChange, onSessionChange } from "../session-change";
-import { onDisplayName } from "./shell-events";
+import { onDisplayName, onMessagesUnread } from "./shell-events";
 import { clearOpenedCommunities, setOpenedCommunitiesOwner } from "./community-visits-client";
 import { NavCommunities } from "./nav-communities";
 import styles from "./shell.module.css";
@@ -82,10 +83,35 @@ function NavLink({ href, label, icon, current, className }: { href: string; labe
 }
 
 /**
+ * Messages with its unread badge (plan C6): the server's count on each full
+ * page load, then the counts that messaging responses announce. No polling, so
+ * it does not change on its own while browsing (known limitation).
+ */
+function MessagesNavLink({ locale, initialUnread, className }: { locale: Locale; initialUnread: number | null; className: string }) {
+  const text = shellText[locale], pathname = usePathname();
+  const [unread, setUnread] = useState(initialUnread);
+  // A new server render brings a fresh count.
+  const [source, setSource] = useState(initialUnread);
+  if (source !== initialUnread) { setSource(initialUnread); setUnread(initialUnread); }
+  useEffect(() => onMessagesUnread(setUnread), []);
+  const count = unread ?? 0;
+  return (
+    <Link prefetch={false} href={`/${locale}/messages`} aria-current={ariaCurrent(pathname, locale, "messages")} className={className}
+      aria-label={count > 0 ? withUnreadCount(text.messagesUnread, count, locale) : undefined}>
+      <span className={styles.navIcon}>
+        <MessageIcon />
+        {count > 0 && <CountBadge count={count} locale={locale} className={styles.navBadge} />}
+      </span>
+      <span className={styles.navLabel}>{text.messages}</span>
+    </Link>
+  );
+}
+
+/**
  * Desktop navigation on the start side, then "My communities" (plan C4).
  * Room is left for more items later.
  */
-export function PrimaryNav({ locale, refreshKey }: { locale: Locale; refreshKey: string }) {
+export function PrimaryNav({ locale, refreshKey, messagesUnread }: { locale: Locale; refreshKey: string; messagesUnread: number | null }) {
   const text = shellText[locale], pathname = usePathname();
   return (
     <div className={styles.primaryNav}>
@@ -93,7 +119,7 @@ export function PrimaryNav({ locale, refreshKey }: { locale: Locale; refreshKey:
         <ul className={styles.navList}>
           <li><NavLink href={`/${locale}`} label={text.home} icon={<HomeIcon />} current={ariaCurrent(pathname, locale, "home")} className={styles.navItem} /></li>
           <li><NavLink href={`/${locale}/communities`} label={text.communities} icon={<CommunitiesIcon />} current={ariaCurrent(pathname, locale, "communities")} className={styles.navItem} /></li>
-          <li><NavLink href={`/${locale}/messages`} label={text.messages} icon={<MessageIcon />} current={ariaCurrent(pathname, locale, "messages")} className={styles.navItem} /></li>
+          <li><MessagesNavLink locale={locale} initialUnread={messagesUnread} className={styles.navItem} /></li>
           <li><NavLink href={`/${locale}/saved`} label={text.saved} icon={<BookmarkIcon />} current={ariaCurrent(pathname, locale, "saved")} className={styles.navItem} /></li>
         </ul>
       </nav>
@@ -103,7 +129,7 @@ export function PrimaryNav({ locale, refreshKey }: { locale: Locale; refreshKey:
 }
 
 /** Mobile bottom bar (decision 5): Home, Communities, Search, Messages, More. */
-export function MobileBar({ locale }: { locale: Locale }) {
+export function MobileBar({ locale, messagesUnread }: { locale: Locale; messagesUnread: number | null }) {
   const text = shellText[locale], pathname = usePathname(), hydrated = useHydrated();
   const [moreOpen, setMoreOpen] = useState(false);
   // Mounted on first use and kept, so closing returns focus to More.
@@ -114,7 +140,7 @@ export function MobileBar({ locale }: { locale: Locale }) {
         <li><NavLink href={`/${locale}`} label={text.home} icon={<HomeIcon />} current={ariaCurrent(pathname, locale, "home")} className={styles.mobileItem} /></li>
         <li><NavLink href={`/${locale}/communities`} label={text.communities} icon={<CommunitiesIcon />} current={ariaCurrent(pathname, locale, "communities")} className={styles.mobileItem} /></li>
         <li><NavLink href={`/${locale}/search`} label={text.search} icon={<SearchIcon />} current={ariaCurrent(pathname, locale, "search")} className={styles.mobileItem} /></li>
-        <li><NavLink href={`/${locale}/messages`} label={text.messages} icon={<MessageIcon />} current={ariaCurrent(pathname, locale, "messages")} className={styles.mobileItem} /></li>
+        <li><MessagesNavLink locale={locale} initialUnread={messagesUnread} className={styles.mobileItem} /></li>
         <li>
           <button type="button" className={styles.mobileItem} disabled={!hydrated} aria-haspopup="dialog"
             onPointerEnter={() => void loadMoreDialog()} onFocus={() => void loadMoreDialog()}

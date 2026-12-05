@@ -6,7 +6,7 @@ import { sessionInTransaction } from "../identity/service.ts";
 import { digest, tokenValid } from "../identity/policy.ts";
 import { lockDirectoryProfile } from "../profiles/locking.ts";
 import { canAppendMessage, conversationCursor, conversationCursorInput, decideMessageRequest, markReadInput, messageBlockInput, messageInput,
-  messagePageSize, messagePair, pendingMessageLimit, unreadConversationLimit } from "./policy.ts";
+  messagePageSize, messagePair, pendingMessageLimit, sendCatchUpLimit, unreadConversationLimit } from "./policy.ts";
 
 type Transaction = Prisma.TransactionClient;
 type Target = { directoryId: string } | { conversationId: string };
@@ -57,7 +57,8 @@ function unreadWhere(tx: Transaction, actorId: string): Prisma.DirectConversatio
   ] };
 }
 const participantWhere = (actorId: string): Prisma.DirectConversationWhereInput => ({ OR: [{ firstId: actorId }, { secondId: actorId }] });
-function countUnread(tx: Transaction, actorId: string) {
+// Also used inside the header's one read (countUnreadConversationsIn).
+export function countUnread(tx: Transaction, actorId: string) {
   return tx.directConversation.count({ where: { AND: [participantWhere(actorId), unreadWhere(tx, actorId)] }, take: unreadConversationLimit });
 }
 // The caller's own marker only, never moved backwards (GREATEST). Callers hold
@@ -103,10 +104,28 @@ async function withPair<T>(db: PrismaClient, token: unknown, target: Target,
     return result;
   });
 }
+type Anchor = { id: string; createdAt: Date };
+// The other person's messages after the newest one the sender's thread shows,
+// oldest first, under the same pair lock and participant check as the send.
+async function newerFromOther(tx: Transaction, conversationId: string, actorId: string, anchor: Anchor | null) {
+  if (!anchor) return { newer: [], more: false };
+  const rows = await tx.directMessage.findMany({ where: { conversationId, senderId: { not: actorId }, OR: [
+    { createdAt: { gt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { gt: anchor.id } }] },
+  orderBy: [{ createdAt: "asc" }, { id: "asc" }], take: sendCatchUpLimit + 1, select: { id: true, body: true, createdAt: true } });
+  return { newer: rows.slice(0, sendCatchUpLimit).map(message => ({ ...message, mine: false })), more: rows.length > sendCatchUpLimit };
+}
+// Every send goes through here (a later push signal hooks in here too). The
+// reply also carries the other person's messages newer than `input.after`, so
+// a message that arrived while the sender typed is shown, not silently read,
+// and the sender's new unread count (sending marks the conversation read).
 async function append(tx: Transaction, actorId: string, pair: { firstId: string; secondId: string },
   row: DirectConversation | null, input: ReturnType<typeof messageInput>) {
   await verifiedProfiles(tx, pair.firstId, pair.secondId);
   if (row && (isBlocked(row) || row.state === "REJECTED" || (row.state === "PENDING" && row.initiatorId !== actorId))) throw new MessagingError(403);
+  // The shown message must belong to this conversation (else the same 404),
+  // checked before anything is written.
+  const anchor = input.after ? row && await tx.directMessage.findFirst({ where: { id: input.after, conversationId: row.id }, select: { id: true, createdAt: true } }) : null;
+  if (input.after && !anchor) throw unavailable();
   // One database-clock reading for the message and the conversation's
   // lastMessageAt, written in this transaction (the one-clock rule).
   const now = await clock(tx);
@@ -119,11 +138,12 @@ async function append(tx: Transaction, actorId: string, pair: { firstId: string;
   const existing = await tx.directMessage.findUnique({ where: { submissionKey } });
   if (existing) {
     if (existing.body !== input.body) throw new MessagingError(409);
-    return { conversationId: conversation.id, messageId: existing.id };
+    return { conversationId: conversation.id, messageId: existing.id, createdAt: existing.createdAt,
+      ...await newerFromOther(tx, conversation.id, actorId, anchor), unread: await countUnread(tx, actorId) };
   }
   if (row && !canAppendMessage(row, actorId, false)) throw new MessagingError(403);
   const message = await tx.directMessage.create({ data: { conversationId: conversation.id, senderId: actorId,
-    submissionKey, body: input.body, createdAt: now }, select: { id: true } });
+    submissionKey, body: input.body, createdAt: now }, select: { id: true, createdAt: true } });
   if (row) {
     // GREATEST for both: a clock step backwards never moves the inbox order
     // or a read marker back. The sender's read time is at least the new
@@ -137,7 +157,8 @@ async function append(tx: Transaction, actorId: string, pair: { firstId: string;
       ...(row.firstId === actorId ? { firstReadAt: readAt } : { secondReadAt: readAt }),
       ...(row.state === "PENDING" ? { pendingMessages: { increment: 1 } } : {}) } });
   }
-  return { conversationId: conversation.id, messageId: message.id };
+  return { conversationId: conversation.id, messageId: message.id, createdAt: message.createdAt,
+    ...await newerFromOther(tx, conversation.id, actorId, anchor), unread: await countUnread(tx, actorId) };
 }
 
 export async function contactPerson(db: PrismaClient, token: unknown, directoryValue: unknown, value: Record<string, unknown>) {
@@ -265,7 +286,9 @@ export async function listConversations(db: PrismaClient, token: unknown, cursor
     // Row dots and the count use the same rule (unreadWhere) over the same rows.
     const unreadIds = new Set((await tx.directConversation.findMany({ where: { AND: [participant, unreadWhere(tx, actor), { id: { in: pageIds } }] },
       select: { id: true } })).map(row => row.id));
-    const items = rows.map(row => ({ ...conversationProjection(row, actor, row.firstId === actor ? row.second : row.first), unread: unreadIds.has(row.id) }));
+    // activeAt is the newest message's time, the same for both people (not read state).
+    const items = rows.map(row => ({ ...conversationProjection(row, actor, row.firstId === actor ? row.second : row.first),
+      unread: unreadIds.has(row.id), activeAt: row.lastMessageAt }));
     const unread = await countUnread(tx, actor);
     const profile = await tx.profile.findUniqueOrThrow({ where: { userId: actor }, select: { directoryId: true } });
     await liveActor(tx, token);

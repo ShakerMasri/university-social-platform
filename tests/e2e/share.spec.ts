@@ -255,6 +255,9 @@ test("a shared private post link shows only the plain no-access page to anyone w
         for (const [control, path] of Object.entries(controls)) {
           const response = await page.goto(path);
           expect(reveals(await response!.text())).toEqual([]);
+          // React may reveal the streamed page body just after the load event:
+          // read it once the no-access heading is visible, as for the first page.
+          await expect(page.getByRole("heading", { level: 1, name: uiText.en.deniedTitle, exact: true })).toBeVisible();
           expect({ status: response!.status(), title: await page.title(), main: await page.locator("main").innerText() }, `${who} vs ${control}`).toEqual(seen);
         }
         for (const value of Object.values(secrets)) expect(seen.title).not.toContain(value);

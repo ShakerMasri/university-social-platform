@@ -18,6 +18,9 @@ export const messagingText = {
     unknown: "Unavailable profile", me: "You", peer: "Other participant", saved: "Message saved", savedAction: "Change saved. Refresh to check the current state.",
     recent: "Just sent", refreshHint: "Updates appear when you refresh or open a conversation. No delivery or read status is provided.",
     setup: "Save your profile before messaging.", expiredView: "This view was cleared after leaving the tab. Refresh to check current access.",
+    inbox: "Conversations", refreshInbox: "Refresh conversations", choose: "Choose a conversation to read it here.", unreadMarker: "unread",
+    newMessagesMaybe: "New messages may have arrived. Refresh.", loadingInbox: "Loading conversations…",
+    findPeople: "Find people", separator: ", ", lastMessage: "Last message", rejectedState: "Request rejected", blockedState: "Blocked", olderFailed: "Older messages could not be loaded.",
   },
   ar: {
     title: "الرسائل", contact: "إرسال طلب مراسلة", body: "نص الرسالة", send: "إرسال الرسالة", retrySend: "إعادة محاولة الرسالة نفسها",
@@ -37,5 +40,8 @@ export const messagingText = {
     unknown: "ملف غير متاح", me: "أنت", peer: "المشارك الآخر", saved: "حُفظت الرسالة", savedAction: "حُفظ التغيير. حدّث للتحقق من الحالة الحالية.",
     recent: "أُرسلت للتو", refreshHint: "تظهر التحديثات عند التحديث أو فتح المحادثة. لا تتوفر حالة التسليم أو القراءة.",
     setup: "احفظ ملفك الشخصي قبل المراسلة.", expiredView: "مُسح العرض بعد مغادرة علامة التبويب. حدّث للتحقق من صلاحية الوصول.",
+    inbox: "المحادثات", refreshInbox: "تحديث المحادثات", choose: "اختر محادثة لقراءتها هنا.", unreadMarker: "غير مقروءة",
+    newMessagesMaybe: "ربما وصلت رسائل جديدة. حدّث.", loadingInbox: "جارٍ تحميل المحادثات…",
+    findPeople: "ابحث عن أشخاص", separator: "، ", lastMessage: "آخر رسالة", rejectedState: "الطلب مرفوض", blockedState: "محظور", olderFailed: "تعذر تحميل الرسائل الأقدم.",
   },
 } satisfies Record<Locale, Record<string, string>>;

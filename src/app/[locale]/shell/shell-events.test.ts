@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { announceCommunitiesChanged, announceCommunityCounts, announceDisplayName, announceNotificationRead, announceNotificationsCleared, announceUnreadCount, onCommunitiesChanged, onCommunityCounts, onDisplayName, onNotificationRead, onNotificationsCleared, onUnreadCount } from "./shell-events";
+import { announceConversationRead, announceMessagesUnread, announceMessagingAccessLost, onConversationRead, onMessagesUnread, onMessagingAccessLost, announceCommunitiesChanged, announceCommunityCounts, announceDisplayName, announceNotificationRead, announceNotificationsCleared, announceUnreadCount, onCommunitiesChanged, onCommunityCounts, onDisplayName, onNotificationRead, onNotificationsCleared, onUnreadCount } from "./shell-events";
 
 beforeEach(() => { vi.stubGlobal("window", new EventTarget()); });
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -43,5 +43,25 @@ describe("page-to-header signals", () => {
     const listener = vi.fn(), stop = onCommunitiesChanged(listener);
     announceCommunitiesChanged(); expect(listener).toHaveBeenCalledTimes(1);
     stop(); announceCommunitiesChanged(); expect(listener).toHaveBeenCalledTimes(1);
+  });
+  it("passes on a valid unread conversation count, separately from notifications, and ignores malformed ones", () => {
+    const listener = vi.fn(), notifications = vi.fn(), stop = onMessagesUnread(listener), stopNotifications = onUnreadCount(notifications);
+    announceMessagesUnread(2); announceMessagesUnread(0);
+    for (const detail of [-1, 1.5, "2", null]) window.dispatchEvent(new CustomEvent("usp:messages-unread", { detail }));
+    expect(listener.mock.calls).toEqual([[2], [0]]); expect(notifications).not.toHaveBeenCalled();
+    stop(); stopNotifications(); announceMessagesUnread(4); expect(listener).toHaveBeenCalledTimes(2);
+  });
+  it("tells the inbox that messaging access was refused, with only 401 or 403", () => {
+    const listener = vi.fn(), stop = onMessagingAccessLost(listener);
+    announceMessagingAccessLost(401); announceMessagingAccessLost(403);
+    for (const detail of [404, "401", null]) window.dispatchEvent(new CustomEvent("usp:messaging-access-lost", { detail }));
+    expect(listener.mock.calls).toEqual([[401], [403]]);
+    stop(); announceMessagingAccessLost(401); expect(listener).toHaveBeenCalledTimes(2);
+  });
+  it("tells the inbox which conversation was read and ignores malformed events", () => {
+    const listener = vi.fn(), stop = onConversationRead(listener);
+    announceConversationRead("abc"); window.dispatchEvent(new CustomEvent("usp:conversation-read", { detail: 1 }));
+    expect(listener.mock.calls).toEqual([["abc"]]);
+    stop(); announceConversationRead("def"); expect(listener).toHaveBeenCalledTimes(1);
   });
 });

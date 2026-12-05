@@ -4,9 +4,7 @@ import { cookies, headers } from "next/headers";
 import { identityDatabase, localIdentity, requireLocalIdentity } from "@/server/identity/local";
 import { sessionCookie, tokenValid } from "@/server/identity/policy";
 import { CommunityError } from "@/server/communities/service";
-import { ownDirectoryProfile } from "@/server/profiles/service";
-import { countUnreadNotifications } from "@/server/notifications/service";
-import { countUnreadConversations } from "@/server/messaging/service";
+import { readHeaderState } from "@/server/header-state";
 import { reportOperationalFailure } from "@/server/diagnostics";
 
 /**
@@ -36,36 +34,23 @@ export const loadViewer = cache(async function loadViewer(): Promise<Viewer> {
   // cookies need no database work.
   const token = (await cookies()).get(sessionCookie)?.value;
   if (!localIdentity() || !tokenValid(token)) return { state: "anonymous" };
-  let db: ReturnType<typeof identityDatabase>;
-  let profile: Awaited<ReturnType<typeof ownDirectoryProfile>>;
+  let header: Awaited<ReturnType<typeof readHeaderState>>;
   try {
     // An installed but invalid context is a failure, not a sign-out.
-    db = identityDatabase(requireLocalIdentity(await headers()).context);
-    // Read-only: no profile is created and nothing is enrolled in People.
-    profile = await ownDirectoryProfile(db, token);
+    const db = identityDatabase(requireLocalIdentity(await headers()).context);
+    // Read-only, one transaction: no profile is created and nothing is
+    // enrolled in People.
+    header = await readHeaderState(db, token);
   } catch (error) {
     if (error instanceof CommunityError && error.status === 401) return { state: "anonymous" };
     reportOperationalFailure("shell.viewer.failed");
     return { state: "unavailable" };
   }
-  let unread: number | null = null;
-  try {
-    unread = await countUnreadNotifications(db, token);
-  } catch (error) {
-    if (error instanceof CommunityError && error.status === 401) return { state: "anonymous" };
-    if (!(error instanceof CommunityError)) reportOperationalFailure("shell.notifications.failed");
-  }
-  let messagesUnread: number | null = 0;
-  if (profile.displayName !== null) {
-    try {
-      messagesUnread = await countUnreadConversations(db, token);
-    } catch (error) {
-      messagesUnread = null;
-      if (error instanceof CommunityError && error.status === 401) return { state: "anonymous" };
-      if (!(error instanceof CommunityError)) reportOperationalFailure("shell.messages.failed");
-    }
-  }
+  // A count refused by an access rule is not logged; a failed one is.
+  if (header.notifications.count === null && header.notifications.failure === "failed") reportOperationalFailure("shell.notifications.failed");
+  if (header.messages.count === null && header.messages.failure === "failed") reportOperationalFailure("shell.messages.failed");
   // The suggestion is an opaque, non-identifying label derived on the server;
   // it keeps the avatar color stable when the name changes.
-  return { state: "verified", displayName: profile.displayName, avatarSeed: profile.suggestion, unread, messagesUnread };
+  return { state: "verified", displayName: header.displayName, avatarSeed: header.suggestion,
+    unread: header.notifications.count, messagesUnread: header.messages.count };
 });

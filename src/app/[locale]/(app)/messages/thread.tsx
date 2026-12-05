@@ -1,28 +1,64 @@
 "use client";
+import Link from "next/link";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { Locale } from "@/i18n/locales";
 import { messagingText } from "@/i18n/messaging";
-import { historyPage, record, type History } from "./data";
+import { formatDateTime } from "@/ui/display-time";
+import { Avatar } from "@/ui/components/avatar";
+import { Badge } from "@/ui/components/badge";
+import { Button, buttonClassName } from "@/ui/components/button";
+import { ErrorState } from "@/ui/components/state";
+import { Skeleton, SkeletonGroup } from "@/ui/components/skeleton";
+import { classNames } from "@/ui/class-names";
+import { announceConversationRead, announceMessagesUnread, announceMessagingAccessLost } from "../../shell/shell-events";
+import { historyPage, readReply, record, type History, type Message, type SendReply } from "./data";
 import { MessageHTTPError, useMessageRequest } from "./use-request";
 import { MessageComposer } from "./composer";
-import { prependOlderMessages } from "./history-window";
+import { appendNewerMessages, prependOlderMessages } from "./history-window";
+import styles from "./messages.module.css";
+
 type ScrollPosition = { kind: "latest" } | { kind: "anchor"; id: string; offset: number; focus: boolean };
+
+/**
+ * Marks the conversation read up to the newest loaded message (plan C6). It
+ * is never retried and never shows an error: if it fails or the read-mark
+ * limit is reached, the dot stays and the next open tries again.
+ */
+async function markRead(id: string, upTo: string, scope: string) {
+  try {
+    const response = await fetch(`/api/conversations/${id}/read`, { method: "POST", cache: "no-store",
+      headers: { "Content-Type": "application/json", "X-Messaging-Scope": scope }, body: JSON.stringify({ upTo }), signal: AbortSignal.timeout(15_000) });
+    if (!response.ok) return;
+    const unread = readReply(await response.json());
+    announceMessagesUnread(unread); announceConversationRead(id);
+  } catch { /* Silent by design: the badge catches up later. */ }
+}
+
 export function MessageThread({ locale, id, scope }: { locale: Locale; id: string; scope: string }) {
   const text = messagingText[locale], endpoint = `/api/conversations/${id}`;
   const [data, setData] = useState<History | null>(null), [feedback, setFeedback] = useState("");
   const [denied, setDenied] = useState(false), [compose, setCompose] = useState(false);
   const [recent, setRecent] = useState<{ id: string; body: string }[]>([]);
   const [olderFailed, setOlderFailed] = useState(false), [omittedNewer, setOmittedNewer] = useState(false);
+  // The other person may have written more than the send's reply carried.
+  const [mayHaveNewer, setMayHaveNewer] = useState(false);
   const result = useRef<HTMLDivElement>(null), viewport = useRef<HTMLDivElement>(null);
   const olderButton = useRef<HTMLButtonElement>(null);
   const position = useRef<ScrollPosition | null>(null), previousTop = useRef(0), operation = useRef(false);
-  function clearSnapshot() { setData(null); setRecent([]); setOlderFailed(false); setOmittedNewer(false); position.current = null; }
-  function deny() { setDenied(true); clearSnapshot(); setCompose(false); setFeedback(text.unavailable); }
+  // The newest message on screen, for the next send (none while newer rows are outside the window).
+  const newestShown = useRef<string | undefined>(undefined);
+  function clearSnapshot() { setData(null); setRecent([]); setOlderFailed(false); setOmittedNewer(false); setMayHaveNewer(false); position.current = null; newestShown.current = undefined; }
+  function deny(status?: number) {
+    setDenied(true); clearSnapshot(); setCompose(false); setFeedback(text.unavailable);
+    // 401: no live session; 403: another account or no profile. The inbox
+    // beside this thread must clear too. A 404 concerns this conversation only.
+    if (status === 401 || status === 403) announceMessagingAccessLost(status);
+  }
   function failed(error: unknown, older = false) {
     const code = error instanceof MessageHTTPError ? error.status : 0;
-    if ([401, 403, 404].includes(code)) deny();
+    if ([401, 403, 404].includes(code)) deny(code);
     else if (older) setOlderFailed(true);
-    setFeedback([401, 403, 404].includes(code) ? text.unavailable : code === 429 ? text.rate : text.failed);
+    setFeedback([401, 403, 404].includes(code) ? text.unavailable : code === 429 ? text.rate : older ? text.olderFailed : text.failed);
   }
   function parse(value: unknown) {
     const page = historyPage(value);
@@ -33,6 +69,11 @@ export function MessageThread({ locale, id, scope }: { locale: Locale; id: strin
   function acceptLatest(value: unknown) {
     const page = parse(value);
     position.current = { kind: "latest" }; setData(page); setCompose(true);
+    newestShown.current = page.items.at(-1)?.id;
+    // Only the newest page marks read, and only while this tab is visible
+    // (the request hook drops responses for a hidden tab).
+    const newest = page.items.at(-1);
+    if (newest) void markRead(id, newest.id, scope);
   }
   const { busy, request } = useMessageRequest(() => { clearSnapshot(); setFeedback(text.expiredView); },
     { url: `${endpoint}/messages`, apply: acceptLatest, failed });
@@ -43,11 +84,10 @@ export function MessageThread({ locale, id, scope }: { locale: Locale; id: strin
     if (!box || !restore) return;
     if (restore.kind === "latest") {
       box.scrollTop = box.scrollHeight;
-      // The history viewport can itself be below the document fold. Opening a
-      // chat must bring its latest row onto the screen, without moving focus.
+      // The history viewport can itself be below the fold. Opening a chat must
+      // bring its latest row onto the screen, without moving focus.
       box.scrollIntoView({ block: "end" });
-    }
-    else {
+    } else {
       const anchor = box.querySelector<HTMLElement>(`[data-message-id="${restore.id}"]`);
       if (anchor) box.scrollTop += anchor.getBoundingClientRect().top - box.getBoundingClientRect().top - restore.offset;
       if (restore.focus) box.focus({ preventScroll: true });
@@ -77,6 +117,7 @@ export function MessageThread({ locale, id, scope }: { locale: Locale; id: strin
         })) throw new Error("Invalid older history");
         const merged = prependOlderMessages(page.items, data.items);
         position.current = restore;
+        if (merged.omittedNewer) newestShown.current = undefined;
         setData({ ...page, items: merged.items }); setOmittedNewer(current => current || merged.omittedNewer);
         setFeedback(text.olderLoaded);
       }, error => failed(error, true));
@@ -95,51 +136,100 @@ export function MessageThread({ locale, id, scope }: { locale: Locale; id: strin
     }, failed); }
     finally { operation.current = false; result.current?.focus({ preventScroll: true }); }
   }
-  function saved(message: { id: string; body: string }) {
+  function saved(reply: SendReply, body: string) {
     position.current = { kind: "latest" };
-    setRecent(items => [...items.filter(item => item.id !== message.id), message].slice(-20));
-    setData(current => current && !current.items.some(item => item.id === message.id) ? { ...current, pendingRemaining: current.state === "PENDING" ? Math.max(0, current.pendingRemaining - 1) : 0,
-      canSend: current.canSend && (current.state !== "PENDING" || current.pendingRemaining > 1) } : current);
+    // Sending marked the conversation read for me: the badge and the inbox dot follow.
+    announceMessagesUnread(reply.unread); announceConversationRead(id);
+    const mine: Message = { id: reply.messageId, body, mine: true, createdAt: reply.createdAt };
+    // Without a known newest row (newer rows outside the window) or past the
+    // reply's limit, the history has a gap: keep "Just sent" and ask for a refresh.
+    const gap = reply.more || newestShown.current === undefined;
+    // A complete reply (for example a retry that filled the gap) clears the note.
+    setMayHaveNewer(gap);
+    if (gap) {
+      setRecent(items => [...items.filter(item => item.id !== mine.id), { id: mine.id, body }].slice(-20));
+    }
+    setData(current => {
+      if (!current) return current;
+      const pending = { pendingRemaining: current.state === "PENDING" ? Math.max(0, current.pendingRemaining - 1) : 0,
+        canSend: current.canSend && (current.state !== "PENDING" || current.pendingRemaining > 1) };
+      if (gap) return { ...current, ...pending };
+      const merged = appendNewerMessages(current.items, [...reply.newer, mine]);
+      newestShown.current = merged.items.at(-1)?.id;
+      return { ...current, ...pending, items: merged.items, next: merged.droppedOlder ? merged.items[0].id : current.next };
+    });
   }
-  return <>
-    <p>{text.refreshHint}</p>
-    <button disabled={busy || denied} onClick={() => void read()}>{text.refresh}</button>
-    <div ref={result} tabIndex={-1} aria-busy={busy}>
-      {busy && <p role="status">{text.loading}</p>}
-      <p role="status">{feedback}</p>
-      {!data && feedback && !denied && <button disabled={busy} onClick={() => void read()}>{text.refresh}</button>}
-      {data && <>
-        <h2 dir="auto"><bdi>{data.peer?.displayName ?? text.unknown}</bdi></h2>
-        <p>{data.state === "PENDING" ? text.pending : data.state === "ACCEPTED" ? text.accepted : text.rejected}</p>
-        {data.state === "PENDING" && data.initiatedByMe && <p>{text.remaining}: {data.pendingRemaining.toLocaleString(locale)}</p>}
-        {data.contactBlocked && <p>{text.blocked}</p>}
-        <div className="community-actions">
-          {data.canAccept && <button disabled={busy} onClick={() => void act("request", { decision: "accept" })}>{text.accept}</button>}
-          {data.canReject && <button disabled={busy} onClick={() => void act("request", { decision: "reject" })}>{text.reject}</button>}
-          <button disabled={busy} onClick={() => void act("block", { blocked: !data.blockedByMe })}>{data.blockedByMe ? text.unblock : text.block}</button>
-        </div>
-        <p className="field-hint">{text.olderHint}</p>
-        {omittedNewer && <p>{text.newerOutside} <button disabled={busy} onClick={() => void read()}>{text.latest}</button></p>}
-        <div className="message-scroll" ref={viewport} role="region" aria-label={text.history} tabIndex={0} onScroll={() => {
-          const box = viewport.current; if (!box) return;
-          const upward = box.scrollTop < previousTop.current; previousTop.current = box.scrollTop;
-          // Keyboard focus reveals the fallback without also activating it.
-          if (upward && box.scrollTop <= 100 && !olderFailed && box.ownerDocument.activeElement !== olderButton.current) void loadOlder(false);
-        }}>
-        {data.next && <button ref={olderButton} disabled={busy} onClick={() => void loadOlder(true)}>{text.more}</button>}
-        {data.items.length === 0 && <p>{text.emptyHistory}</p>}
-        <ol className="community-list message-history">{data.items.map(item => <li className="community-card" key={item.id} data-message-id={item.id}>
-          <p><strong>{item.mine ? text.me : data.peer?.displayName ?? text.peer}</strong> · <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString(locale, { timeZone: "UTC" })} UTC</time></p>
-          <p className="community-description" dir="auto">{item.body}</p>
-        </li>)}</ol>
-        {recent.filter(item => !data.items.some(row => row.id === item.id)).map(item => <article className="community-card" key={item.id} data-message-id={item.id}>
-          <p>{text.recent}</p><p className="community-description" dir="auto">{item.body}</p>
-        </article>)}
-        </div>
-        {!data.canSend && <p>{text.waiting}</p>}
-      </>}
-    </div>
-    {compose && !denied && <MessageComposer locale={locale} endpoint={`${endpoint}/messages`} conversationId={id} scope={scope}
-      onSaved={saved} onDenied={deny} canSend={data?.canSend ?? false} disabled={busy || !data} />}
-  </>;
+  const name = data?.peer?.displayName ?? text.unknown;
+  const stateText = data ? data.state === "PENDING" ? (data.initiatedByMe ? text.outgoing : text.incoming) : data.state === "ACCEPTED" ? text.accepted : text.rejectedState : "";
+  return (
+    <section id="conversation" tabIndex={-1} className={styles.thread} aria-labelledby={data ? "thread-heading" : undefined}>
+      <p className={styles.backLink}><Link prefetch={false} href={`/${locale}/messages`}>{text.back}</Link></p>
+      <div className={styles.paneHeader}>
+        {data && <>
+          <Avatar name={name} seed={data.peer?.directoryId ?? id} />
+          <div className={styles.threadIdentity}>
+            <h2 id="thread-heading" className={styles.paneTitle} dir="auto"><bdi>{name}</bdi></h2>
+            <p className={styles.threadState}>
+              <Badge tone={data.state === "ACCEPTED" ? "neutral" : data.state === "PENDING" ? "accent" : "danger"}>{stateText}</Badge>
+              {data.contactBlocked && <Badge tone="danger">{text.blockedState}</Badge>}
+            </p>
+          </div>
+        </>}
+        <Button variant="secondary" size="compact" disabled={busy || denied} onClick={() => void read()}>{text.refresh}</Button>
+      </div>
+      <p className={styles.hint}>{text.refreshHint}</p>
+      <div ref={result} tabIndex={-1} aria-busy={busy} className={styles.threadBody}>
+        {/* Always in the DOM so announcements are heard. Without a snapshot
+            the error state below announces the text instead (said once). */}
+        <p role="status" className={classNames(styles.status, (!feedback || !data) && "ui-visually-hidden")}>{busy && !data ? text.loading : data ? feedback : ""}</p>
+        {busy && !data && <SkeletonGroup label={text.loading}><Skeleton blockSize="3rem" /><Skeleton blockSize="3rem" /><Skeleton blockSize="3rem" /></SkeletonGroup>}
+        {!data && !busy && feedback && !denied && <ErrorState title={feedback} announce action={<Button variant="secondary" onClick={() => void read()}>{text.refresh}</Button>} />}
+        {denied && <ErrorState tone="denied" title={text.unavailable} announce />}
+        {data && <>
+          {data.state === "PENDING" && data.initiatedByMe && <p className={styles.note}>{text.remaining}: {data.pendingRemaining.toLocaleString(locale)}</p>}
+          {data.contactBlocked && <p className={styles.note}>{text.blocked}</p>}
+          <div className={styles.actions}>
+            {data.canAccept && <Button disabled={busy} onClick={() => void act("request", { decision: "accept" })}>{text.accept}</Button>}
+            {data.canReject && <Button variant="secondary" disabled={busy} onClick={() => void act("request", { decision: "reject" })}>{text.reject}</Button>}
+            <Button variant={data.blockedByMe ? "secondary" : "danger"} disabled={busy} onClick={() => void act("block", { blocked: !data.blockedByMe })}>{data.blockedByMe ? text.unblock : text.block}</Button>
+          </div>
+          <p className={styles.hint}>{text.olderHint}</p>
+          {omittedNewer && <p className={styles.note}>{text.newerOutside} <Button variant="ghost" size="compact" disabled={busy} onClick={() => void read()}>{text.latest}</Button></p>}
+          <div id="message-history" className={styles.history} ref={viewport} role="region" aria-label={text.history} tabIndex={0} onScroll={() => {
+            const box = viewport.current; if (!box) return;
+            const upward = box.scrollTop < previousTop.current; previousTop.current = box.scrollTop;
+            // Keyboard focus reveals the fallback without also activating it.
+            if (upward && box.scrollTop <= 100 && !olderFailed && box.ownerDocument.activeElement !== olderButton.current) void loadOlder(false);
+          }}>
+            {data.next && <button type="button" ref={olderButton} className={buttonClassName("secondary", "compact")} disabled={busy} onClick={() => void loadOlder(true)}>{text.more}</button>}
+            {data.items.length === 0 && <p className={styles.note}>{text.emptyHistory}</p>}
+            <ol className={styles.messages}>
+              {data.items.map(item => (
+                <li key={item.id} data-message-id={item.id} className={classNames(styles.message, item.mine && styles.mine)}>
+                  <p className={styles.messageMeta}>
+                    <strong><bdi>{item.mine ? text.me : data.peer?.displayName ?? text.peer}</bdi></strong>
+                    <span aria-hidden="true"> · </span>
+                    <time dateTime={item.createdAt}>{formatDateTime(new Date(item.createdAt), locale)}</time>
+                  </p>
+                  <p className={styles.messageBody} dir="auto">{item.body}</p>
+                </li>
+              ))}
+            </ol>
+            {recent.filter(item => !data.items.some(row => row.id === item.id)).map(item => (
+              <article key={item.id} data-message-id={item.id} className={classNames(styles.message, styles.mine)}>
+                <p className={styles.messageMeta}><strong>{text.recent}</strong></p>
+                <p className={styles.messageBody} dir="auto">{item.body}</p>
+              </article>
+            ))}
+          </div>
+          {/* Kept mounted so screen readers announce the text when it appears. */}
+          <p role="status" className={styles.note}>{mayHaveNewer ? text.newMessagesMaybe : ""}</p>
+          {!data.canSend && <p className={styles.note}>{text.waiting}</p>}
+        </>}
+      </div>
+      {compose && !denied && <MessageComposer locale={locale} endpoint={`${endpoint}/messages`} conversationId={id} scope={scope}
+        latest={() => newestShown.current} onSaved={saved} onUncertain={() => setMayHaveNewer(true)} onDenied={deny}
+        canSend={data?.canSend ?? false} disabled={busy || !data} />}
+    </section>
+  );
 }

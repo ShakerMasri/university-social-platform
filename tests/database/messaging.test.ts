@@ -83,7 +83,7 @@ describe("M4 local direct messaging on PostgreSQL", () => {
     expect(result.map(row => row.status).sort()).toEqual([200, 403]);
     const winner = result.findIndex(row => row.status === 200);
     expect(await sendMessage(db, p.a.token, p.conversationId, attempts[winner])).toEqual(result[winner].value);
-    expect(await contactPerson(db, p.a.token, p.b.directoryId, p.first)).toEqual({ conversationId: p.conversationId, messageId: p.messageId });
+    expect(await contactPerson(db, p.a.token, p.b.directoryId, p.first)).toMatchObject({ conversationId: p.conversationId, messageId: p.messageId, newer: [], more: false });
     await deny(sendMessage(db, p.a.token, p.conversationId, { ...attempts[winner], body: "Changed" }), 409);
     expect((await db.directConversation.findUniqueOrThrow({ where: { id: p.conversationId } })).pendingMessages).toBe(5);
     expect(await db.directMessage.count({ where: { conversationId: p.conversationId } })).toBe(5);
@@ -495,6 +495,50 @@ describe("Stage 5 read markers, unread count and inbox order (plan C6)", () => {
     expect(after.lastMessageAt).toEqual(ahead);
     expect(readTime(after, p.b.id)).toEqual(ahead);
     expect(await countUnreadConversations(db, p.b.token)).toBe(0);
+  });
+  it("returns the other person's messages newer than the shown one with my send, and with its retry", async () => {
+    const p = await pair();
+    await decideConversation(db, p.b.token, p.conversationId, "accept");
+    const shown = (await sendMessage(db, p.b.token, p.conversationId, input("Shown reply"))).messageId;
+    // While B types, A sends two messages; B's own other-device message is not "newer from the other person".
+    const first = await sendMessage(db, p.a.token, p.conversationId, input("Arrived 1 وصلت"));
+    await sendMessage(db, await secondSession(p.b), p.conversationId, input("B's other device"));
+    const second = await sendMessage(db, p.a.token, p.conversationId, input("Arrived 2"));
+    const reply = input("B's new reply");
+    const sent = await sendMessage(db, p.b.token, p.conversationId, { ...reply, after: shown });
+    expect(sent.newer.map(row => [row.id, row.body, row.mine])).toEqual([[first.messageId, "Arrived 1 وصلت", false], [second.messageId, "Arrived 2", false]]);
+    expect(sent.more).toBe(false); expect(sent.createdAt).toEqual(await messageTime(sent.messageId));
+    const retried = await sendMessage(db, p.b.token, p.conversationId, { ...reply, after: shown });
+    expect(retried).toEqual(sent);
+    expect((await sendMessage(db, p.b.token, p.conversationId, { ...input(), after: second.messageId })).newer).toEqual([]);
+    expect((await sendMessage(db, p.b.token, p.conversationId, input())).newer).toEqual([]);
+    expect(Object.keys(sent).sort()).toEqual(["conversationId", "createdAt", "messageId", "more", "newer", "unread"]); expect(sent.unread).toBe(0);
+    expect(Object.keys(sent.newer[0]).sort()).toEqual(["body", "createdAt", "id", "mine"]);
+  });
+  it("caps the send's newer messages at 50 and flags more", async () => {
+    const p = await pair();
+    await decideConversation(db, p.b.token, p.conversationId, "accept");
+    const shown = (await sendMessage(db, p.b.token, p.conversationId, input("Shown"))).messageId;
+    const base = await messageTime(shown);
+    for (let i = 1; i <= 51; i++) {
+      await migration.query('INSERT INTO "DirectMessage" (id,"conversationId","senderId","submissionKey",body,"createdAt") VALUES ($1,$2,$3,$4,$5,$6)',
+        [randomUUID(), p.conversationId, p.a.id, digest(randomUUID()), `Arrived ${i}`, new Date(base.getTime() + i)]);
+    }
+    const sent = await sendMessage(db, p.b.token, p.conversationId, { ...input(), after: shown });
+    expect(sent.newer).toHaveLength(50); expect(sent.more).toBe(true);
+    expect(sent.newer[0].body).toBe("Arrived 1"); expect(sent.newer[49].body).toBe("Arrived 50");
+  });
+  it("refuses a shown message from another conversation, an unknown one or one on a first contact, writing nothing", async () => {
+    const p = await pair(), q = await pair(), stranger = await actor();
+    await decideConversation(db, p.b.token, p.conversationId, "accept");
+    const before = await db.directConversation.findUniqueOrThrow({ where: { id: p.conversationId } });
+    await deny(sendMessage(db, p.b.token, p.conversationId, { ...input(), after: q.messageId }), 404);
+    await deny(sendMessage(db, p.b.token, p.conversationId, { ...input(), after: randomUUID() }), 404);
+    await deny(contactPerson(db, stranger.token, p.a.directoryId, { ...input(), after: p.messageId }), 404);
+    await expect(sendMessage(db, p.b.token, p.conversationId, { ...input(), after: "not-an-id" })).rejects.toThrow();
+    expect(await db.directConversation.findUniqueOrThrow({ where: { id: p.conversationId } })).toEqual(before);
+    expect(await db.directMessage.count({ where: { conversationId: p.conversationId } })).toBe(1);
+    expect(await db.directConversation.count({ where: messagePair(stranger.id, p.a.id) })).toBe(0);
   });
   it("keeps the read-mark budget separate from reading history", async () => {
     const p = await pair();

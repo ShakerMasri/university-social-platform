@@ -8,6 +8,9 @@ export const pendingMessageLimit = 5;
 export const unreadConversationLimit = 100;
 // A read mark carries one message id; anything larger is not a read mark.
 export const markReadRequestBytes = 1_024;
+// A send's reply carries at most this many newer messages from the other
+// person; past it the thread asks for a refresh instead.
+export const sendCatchUpLimit = 50;
 
 export type MessageRequestState = "PENDING" | "ACCEPTED" | "REJECTED";
 export type MessageRequest = {
@@ -46,8 +49,10 @@ export function decideMessageRequest(request: MessageRequest, actorId: string, d
 
 // Shared by first-message requests and accepted-conversation sends. Actor,
 // recipient, timestamps and request status must come from the server, never JSON.
+// `after` (optional) is the newest message the sender's thread already shows;
+// the send's reply then carries the other person's newer messages (plan C6).
 export function messageInput(value: Record<string, unknown>) {
-  if (Object.keys(value).some(key => !["requestId", "body"].includes(key)) || typeof value.body !== "string") {
+  if (Object.keys(value).some(key => !["requestId", "body", "after"].includes(key)) || typeof value.body !== "string") {
     throw new Error("Invalid message input");
   }
   // Reject huge strings before trim/allocation. At most two UTF-16 units per
@@ -61,7 +66,7 @@ export function messageInput(value: Record<string, unknown>) {
       (point < 32 && ![9, 10, 13].includes(point))) throw new Error("Invalid message text");
   }
   if (length === 0) throw new Error("Invalid message text");
-  return { requestId: communityId(value.requestId), body };
+  return { requestId: communityId(value.requestId), body, ...(value.after === undefined ? {} : { after: communityId(value.after) }) };
 }
 
 // Canonical order is independent of contact direction or UUID letter case.

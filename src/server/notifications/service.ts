@@ -49,10 +49,12 @@ export function listNotifications(db: PrismaClient, token: unknown, cursor?: unk
  * rows, so a result above the limit means "more than the limit". Read-only.
  */
 export function countUnreadNotifications(db: PrismaClient, token: unknown) {
-  return authorized(db, token, async (tx, userId) => {
-    const { where: visible } = await visibleNotifications(tx, userId);
-    return tx.notification.count({ where: { AND: [visible, { readAt: null }] }, take: unreadCountLimit + 1 });
-  });
+  return authorized(db, token, countUnreadNotificationsIn);
+}
+// The same count inside a caller's transaction (the header's one read).
+export async function countUnreadNotificationsIn(tx: Prisma.TransactionClient, userId: string) {
+  const { where: visible } = await visibleNotifications(tx, userId);
+  return tx.notification.count({ where: { AND: [visible, { readAt: null }] }, take: unreadCountLimit + 1 });
 }
 
 // Both opening and the eventual linked page reauthorize this owner-only record.

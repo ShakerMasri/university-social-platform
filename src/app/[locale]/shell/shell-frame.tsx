@@ -53,12 +53,12 @@ export function ShellFrame({ locale, viewer, theme, refreshKey = "", children }:
           </div>
         </header>
         <div className={classNames(styles.body, showNav && styles.withNav)}>
-          {showNav && <PrimaryNav locale={locale} refreshKey={refreshKey} />}
+          {account && <PrimaryNav locale={locale} refreshKey={refreshKey} messagesUnread={account.messagesUnread} />}
           <main id="main-content" tabIndex={-1} className={styles.main}>{children}</main>
         </div>
         <ShellFooter locale={locale} />
         {!account && <ForgetOpenedCommunities />}
-        {showNav && <MobileBar locale={locale} />}
+        {account && <MobileBar locale={locale} messagesUnread={account.messagesUnread} />}
       </div>
     </ToastProvider>
   );

@@ -158,10 +158,10 @@ for (const locale of ["en", "ar"] as const) {
           // Each locale's run creates its own "Zoom مجتمع دراسة", so the other locale's may be listed too.
           if (path === communitySearch) await expect(page.locator('[data-search-result="community"]').filter({ hasText: "Zoom مجتمع دراسة" }).first()).toBeVisible();
           if (path.startsWith("messages/")) {
-            await expect(page.locator(".message-history")).toBeVisible();
+            await expect(page.locator("#message-history")).toBeVisible();
             await page.getByLabel(messagingText[locale].body, { exact: true }).fill("Zoom message رسالة");
             await page.getByRole("button", { name: messagingText[locale].send, exact: true }).focus(); await page.keyboard.press("Enter");
-            await expect(page.locator(".message-composer [role=status]")).toHaveText(messagingText[locale].saved);
+            await expect(page.locator("#message-status")).toHaveText(messagingText[locale].saved);
           }
           await expectZoomMeasurement(page, baseline, factor);
           await expectPageFits(page);

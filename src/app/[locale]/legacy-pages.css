@@ -1,28 +1,10 @@
 /*
  * Temporary, functional rules only, for pages that later stages rebuild
- * (communities, posts, feed, messages, notifications, people). No harness
- * layout or look is kept. Delete each rule with the stage that rebuilds its
- * page (schedule: docs/plans/ui-redesign.md, "Temporary page CSS"). The
- * file is gone by the end of Stage 6.
+ * (notifications). No harness layout or look is kept. Delete each rule with
+ * the stage that rebuilds its page (schedule: docs/plans/ui-redesign.md,
+ * "Temporary page CSS"). The file is gone by the end of Stage 6.
  */
 
-/* Content fidelity: keep the line breaks people typed (Stages 2, 3, 6). */
-.community-description {
-  white-space: pre-wrap;
-}
-
-/* Messaging: the history window is a scroll region (Stage 5). */
-.message-scroll {
-  block-size: min(60dvh, 40rem);
-  min-block-size: 12rem;
-  overflow-y: auto;
-  overflow-anchor: none;
-}
-
-/* Reflow at 320px and 400% zoom: controls never exceed their container. */
-:where(#main-content) :is(input:not([type="checkbox"], [type="radio"]), textarea, select) {
-  max-inline-size: 100%;
-}
 :where(#main-content) :is(ul, ol).community-list {
   padding-inline-start: 0;
   list-style: none;
