@@ -625,6 +625,7 @@ Each stage is one checkpoint: review, then commit on `feat/ui-redesign`. Main is
 
 ### Stage 8 — Polish
 - Steps:
+  - **First (owner, 2026-12-06):** the flaky `search.spec.ts` test "en: tabs work from the keyboard, and only the Posts tab applies post filters" (failed once on `d15ce3a`: the Posts tab link lost focus right after page load in `keyboard-ready.ts → focusWhenReady()`; passed in two reruns). Find out whether something in the app steals focus after load (a real keyboard bug) or it is only test timing, and fix the cause.
   - Automated accessibility scan, if the owner approves a dev dependency such as axe; otherwise a manual WCAG 2.2 AA checklist.
   - Manual EN/AR × light/dark × 320/768/1360 pass.
   - **Open item, before the manual passes and the usability test (owner, 2026-12-02):** `npm run qa:manual` is still pinned to the old M4 checkpoint (`tools/testing/manual-session.mts`: branch `feat/m4-ai`, a fixed commit and build id) and refuses to start on this branch. Un-pin it as its own tooling change first; the Stage 8 manual passes and the usability test depend on it.
