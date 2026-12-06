@@ -336,6 +336,22 @@
       }
     },
     {
+      "file": "minimatch-11.0.10-LICENSE.md",
+      "sha256": "2c7c5d22ed5a8ee968c64757710979afcd77438c48b4a265b94e615babd8a901",
+      "bytes": 1550,
+      "component": "minimatch",
+      "version": "11.0.10",
+      "license": "BlueOak-1.0.0",
+      "kind": "unmodified upstream file",
+      "copiedFrom": "node_modules/minimatch/LICENSE.md",
+      "source": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.10.tgz",
+      "integrity": "sha512-L3/cjhQ5E6lft0VCp/2mO3Ic74RnutKy3rz7iGwp/6w1hKcO262g2rbfacFyw6eBig5OdI0nu5PpuA0/WQs9Tw==",
+      "repository": {
+        "type": "git",
+        "url": "git+ssh://git@github.com/isaacs/minimatch.git"
+      }
+    },
+    {
       "file": "isaacs--nonrecursive-glob-match-1.1.0-LICENSE.md",
       "sha256": "8a1af140fdfbf5afd3df27f7e662f989c5b963a300020dfafce42033cae9e004",
       "bytes": 1552,

@@ -183,7 +183,7 @@ for (const locale of locales) {
       // Open it from the full list: a client navigation that keeps the header.
       await openNotificationsFromShell(page, locale);
       await expect(page).toHaveURL(new RegExp(`/${locale}/notifications$`));
-      await page.getByRole("button", { name: notificationText[locale].open, exact: true }).click();
+      await page.getByRole("main").locator('[id^="notification-"]').click();
       await expect(page).toHaveURL(new RegExp(`/${locale}/communities/${communityId}/posts/${postId}\\?notification=`));
       await expect(page.getByRole("banner").getByRole("button", { name: uiText[locale].notifications, exact: true })).toBeVisible();
       // A new display name shows in the account avatar at once.
@@ -205,7 +205,7 @@ for (const locale of locales) {
       const first = `Reopen ${randomUUID().slice(0, 8)}`, second = `Reopen ${randomUUID().slice(0, 8)}`;
       await commentNotification(context, other, first); await commentNotification(context, other, second);
       const bell = (count: number) => page.getByRole("banner").getByRole("button", { name: text.notificationsUnread.replace("{count}", count.toLocaleString(locale)), exact: true });
-      const openButton = (title: string) => page.locator("article").filter({ hasText: title }).getByRole("button", { name: notificationText[locale].open, exact: true });
+      const openButton = (title: string) => page.getByRole("main").locator('[id^="notification-"]').filter({ hasText: title });
       await page.goto(`/${locale}/communities`);
       await expect(bell(2)).toBeVisible();
       await openNotificationsFromShell(page, locale);

@@ -24,3 +24,12 @@ export const displayTimeZone = checkedDisplayTimeZone(process.env.NEXT_PUBLIC_DI
 export function formatDateTime(date: Date, locale: string, timeZone = displayTimeZone): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone }).format(date);
 }
+
+/**
+ * A date with its year and no time, such as "Nov 20, 2026", in the display
+ * time zone. Used where the year matters more than the hour, such as search
+ * results that span academic years.
+ */
+export function formatDate(date: Date, locale: string, timeZone = displayTimeZone): string {
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone }).format(date);
+}

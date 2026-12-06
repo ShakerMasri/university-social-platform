@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { excerpt } from "./excerpt";
+import { excerpt, serverExcerpt } from "./excerpt";
 
 describe("post excerpt", () => {
   it("joins lines and spaces into one paragraph and keeps short text whole", () => {
@@ -19,5 +19,12 @@ describe("post excerpt", () => {
     expect(excerpt(family.repeat(5), 3)).toBe(family.repeat(3) + "…");
     // Graphemes: شَ دَّ ة شَ دَّ — the fifth keeps both of its marks.
     expect(excerpt(marked + marked, 5)).toBe(marked + "شَدَّ" + "…");
+  });
+  it("marks an excerpt only when the server reports it cut, and flattens its lines", () => {
+    expect(serverExcerpt("line one\n\nline two", false)).toBe("line one line two");
+    // A complete 240-character text is never marked (review P3-2).
+    expect(serverExcerpt("a".repeat(240), false)).toBe("a".repeat(240));
+    expect(serverExcerpt("cut text", true)).toBe("cut text…");
+    expect(serverExcerpt("cut text  ", true)).toBe("cut text…");
   });
 });

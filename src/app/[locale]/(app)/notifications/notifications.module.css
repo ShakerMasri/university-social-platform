@@ -1,0 +1,94 @@
+/* Notifications page (UI rebuild Stage 6). Tokens and logical properties only. */
+.page {
+  display: grid;
+  gap: var(--space-5);
+  max-inline-size: 48rem;
+}
+.list {
+  display: grid;
+  gap: var(--space-4);
+}
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.summary {
+  color: var(--color-text-secondary);
+  font-weight: var(--weight-medium);
+}
+.rows {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  overflow: hidden;
+}
+.rows > li + li {
+  border-block-start: 1px solid var(--color-border);
+}
+.row {
+  display: grid;
+  gap: var(--space-1);
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.row:hover:not(:disabled) {
+  background: var(--color-surface-muted);
+}
+.row:focus-visible {
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
+.row:disabled {
+  cursor: default;
+}
+.kind {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.dot {
+  flex-shrink: 0;
+  inline-size: 0.5rem;
+  block-size: 0.5rem;
+  border-radius: 50%;
+  background: var(--color-accent);
+}
+.title {
+  overflow-wrap: anywhere;
+}
+.row[data-unread="true"] .title {
+  font-weight: var(--weight-semibold);
+}
+.time {
+  color: var(--color-text-subtle);
+  font-size: var(--text-sm);
+}
+.feedback:focus {
+  outline: none;
+}
+.feedback:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-accent);
+  outline-offset: var(--focus-ring-offset);
+}
+@media (forced-colors: active) {
+  .dot {
+    background: CanvasText;
+  }
+  .row[data-unread="true"] {
+    border-inline-start: 3px solid CanvasText;
+  }
+}

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { notificationOpenResponse } from "./content-data";
+import { notificationKindLabel, notificationOpenResponse } from "./content-data";
+import { notificationText } from "@/i18n/notifications";
 
 describe("notification open response", () => {
   const id = randomUUID(), communityId = randomUUID(), postId = randomUUID();
@@ -21,5 +22,16 @@ describe("notification open response", () => {
     ["invalid post id", { ...valid, postId: 7 }],
   ])("rejects %s", (_label, value) => {
     expect(() => notificationOpenResponse(value, id)).toThrow();
+  });
+});
+
+describe("notification kind label", () => {
+  it("names each kind in both languages", () => {
+    for (const locale of ["en", "ar"] as const) {
+      const text = notificationText[locale];
+      expect(notificationKindLabel("ANNOUNCEMENT", locale)).toBe(text.announcement);
+      expect(notificationKindLabel("COMMENT", locale)).toBe(text.comment);
+      expect(notificationKindLabel("UPVOTE", locale)).toBe(text.upvote);
+    }
   });
 });

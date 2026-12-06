@@ -782,6 +782,32 @@ for (const locale of ["en", "ar"] as const) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     } finally { await owner.close(); }
   });
+
+  // Stage 6 decision 5: a lost open response from the side panel (the server
+  // marked it read) still lowers the header count to the server's value.
+  test(`${locale}: a lost open response from the side panel still corrects the header count`, async ({ context, browser, page }) => {
+    const owner = await browser.newContext(), shell = shellText[locale];
+    try {
+      await signIn(context); await signIn(owner);
+      const space = await community(owner, `Lost ${randomUUID().slice(0, 6)}`);
+      expect((await write(context.request, `/api/communities/${space}/memberships`, { action: "join" })).status()).toBe(200);
+      const title = `Lost panel ${randomUUID().slice(0, 8)} إعلان`;
+      expect((await write(owner.request, `/api/communities/${space}/posts`, { requestId: randomUUID(), type: "ANNOUNCEMENT", title, body: "Synthetic" })).status()).toBe(201);
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.goto(`/${locale}`);
+      const panel = page.getByRole("complementary", { name: homeText[locale].sidePanel, exact: true });
+      const item = panel.getByRole("button").filter({ hasText: title });
+      await expect(item).toBeVisible();
+      await expect(page.getByRole("banner").getByRole("button", { name: shell.notificationsUnread.replace("{count}", (1).toLocaleString(locale)), exact: true })).toBeVisible();
+      const open = "**/api/notifications/*/open";
+      await page.route(open, async route => { await route.fetch(); await route.abort("failed"); });
+      await item.click();
+      await expect(panel.getByRole("alert")).toHaveText(shell.notificationsOpenFailed);
+      await expect(page.getByRole("banner").getByRole("button", { name: notificationText[locale].title, exact: true })).toBeVisible();
+      await expect(page).toHaveURL(new RegExp(`/${locale}$`));
+      await page.unroute(open);
+    } finally { await owner.close(); }
+  });
 }
 
 test("a Home refresh with the same account keeps the feed instead of reloading it", async ({ context, browser, page }) => {

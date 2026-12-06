@@ -7,9 +7,9 @@ import { homeText } from "@/i18n/home";
 import { shellText } from "@/i18n/shell";
 import type { NotificationItem } from "@/app/[locale]/(app)/notifications/content-data";
 import { onSessionChange } from "@/app/[locale]/session-change";
-import { fetchNotificationPage, NotificationRequestError, notificationPreviewSize, openNotification } from "@/app/[locale]/shell/notification-requests";
+import { fetchNotificationPage, NotificationRequestError, notificationPreviewSize, openNotification, refreshUnreadCount } from "@/app/[locale]/shell/notification-requests";
 import { NotificationSummaryList } from "@/app/[locale]/shell/notification-summary-list";
-import { announceNotificationRead, announceUnreadCount } from "@/app/[locale]/shell/shell-events";
+import { announceNotificationRead, announceUnreadCount, noteNotificationChange } from "@/app/[locale]/shell/shell-events";
 import { Card, CardHeader } from "@/ui/components/card";
 import { Button } from "@/ui/components/button";
 import styles from "./home.module.css";
@@ -82,6 +82,7 @@ export default function RecentNotifications({ locale }: { locale: Locale }) {
   }, [fetchInto, load]);
 
   async function open(id: string) {
+    noteNotificationChange();
     setOpenFailed(false);
     try {
       const target = await openNotification(id);
@@ -89,6 +90,9 @@ export default function RecentNotifications({ locale }: { locale: Locale }) {
       router.push(`/${locale}/communities/${target.communityId}/posts/${target.postId}?notification=${id}`);
     } catch {
       setOpenFailed(true);
+      // It may have been marked read before the response was lost. Any
+      // later notification change in this tab supersedes this count.
+      void refreshUnreadCount();
     }
   }
 

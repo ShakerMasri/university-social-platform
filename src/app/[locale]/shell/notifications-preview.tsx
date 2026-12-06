@@ -5,8 +5,9 @@ import { useRouter } from "next/navigation";
 import type { Locale } from "@/i18n/locales";
 import { shellText } from "@/i18n/shell";
 import type { NotificationItem } from "@/app/[locale]/(app)/notifications/content-data";
-import { fetchNotificationPage, notificationPreviewSize, openNotification } from "./notification-requests";
+import { fetchNotificationPage, notificationPreviewSize, openNotification, refreshUnreadCount } from "./notification-requests";
 import { NotificationSummaryList } from "./notification-summary-list";
+import { noteNotificationChange } from "./shell-events";
 import styles from "./shell.module.css";
 
 
@@ -40,6 +41,7 @@ export default function NotificationsPreview({ locale, id, headingId, onUnread, 
       try {
         const page = await fetchNotificationPage(controller.signal);
         if (controller.signal.aborted) return;
+        noteNotificationChange();
         onUnread(page.unread);
         setPreview({ status: "ready", items: page.items.slice(0, notificationPreviewSize) });
       } catch {
@@ -52,6 +54,7 @@ export default function NotificationsPreview({ locale, id, headingId, onUnread, 
   }, []);
 
   async function openItem(notificationId: string) {
+    noteNotificationChange();
     setOpenFailed(false);
     try {
       const target = await openNotification(notificationId);
@@ -62,6 +65,9 @@ export default function NotificationsPreview({ locale, id, headingId, onUnread, 
       router.push(`/${locale}/communities/${target.communityId}/posts/${target.postId}?notification=${notificationId}`);
     } catch {
       setOpenFailed(true);
+      // It may have been marked read before the response was lost. Any
+      // later notification change in this tab supersedes this count.
+      void refreshUnreadCount();
     }
   }
 

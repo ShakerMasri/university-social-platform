@@ -6,6 +6,8 @@ import { postText } from "@/i18n/posts";
 import { searchText } from "@/i18n/search";
 import { uiText } from "@/i18n/ui";
 import { postTypes, type PostType } from "@/server/posts/policy";
+import { formatDate } from "@/ui/display-time";
+import { serverExcerpt } from "@/ui/excerpt";
 import { Avatar } from "@/ui/components/avatar";
 import { Badge } from "@/ui/components/badge";
 import { ButtonLink } from "@/ui/components/button";
@@ -16,7 +18,7 @@ import styles from "./search.module.css";
 
 export type PostResult = {
   id: string; communityId: string; communityName: string; title: string; type: string;
-  createdAt: Date; authorName: string | null; excerpt: string; commentId: string | null;
+  createdAt: Date; authorName: string | null; excerpt: string; excerptCut: boolean; commentId: string | null;
 };
 export type PersonResult = { id: string; displayName: string };
 export type CommunityResult = CommunitySummary;
@@ -36,16 +38,18 @@ function PostCard({ locale, item, headingLevel }: { locale: Locale; item: PostRe
         {isPostType(item.type) && <Badge tone={typeTone[item.type]}>{posts.types[item.type]}</Badge>}
         <bdi className={styles.community}>{item.communityName}</bdi>
         <span aria-hidden="true">·</span>
-        <time dateTime={item.createdAt.toISOString()}>
-          {new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(item.createdAt)}
-        </time>
+        {/* Date with its year, in the display time zone: results span academic years. */}
+        <time dateTime={item.createdAt.toISOString()}>{formatDate(item.createdAt, locale)}</time>
       </p>
       <Heading className={styles.title} dir="auto">
         <Link prefetch={false} href={href}>{item.title}</Link>
       </Heading>
       <p className={styles.author}>{posts.attribution} <bdi>{item.authorName ?? posts.deleted}</bdi></p>
-      <p className={styles.matchLabel}>{item.commentId ? text.commentMatch : text.postMatch}</p>
-      <p className={styles.excerpt} dir="auto">{item.excerpt}</p>
+      {/* Where the words matched (the post or a comment/reply), then the matching text as a quote. */}
+      <div className={styles.match} data-search-match={item.commentId ? "comment" : "post"}>
+        <p className={styles.matchLabel}>{item.commentId ? text.commentMatch : text.postMatch}</p>
+        <blockquote className={styles.excerpt} dir="auto">{serverExcerpt(item.excerpt, item.excerptCut)}</blockquote>
+      </div>
     </li>
   );
 }
