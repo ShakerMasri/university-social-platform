@@ -6,7 +6,6 @@ import { fontVariableClasses } from "@/ui/fonts";
 import { readThemePreference } from "@/ui/server-theme";
 import "@/ui/tokens.css";
 import "@/ui/base.css";
-import "./legacy-pages.css";
 
 type Props = { params: Promise<{ locale: string }>; children: ReactNode };
 

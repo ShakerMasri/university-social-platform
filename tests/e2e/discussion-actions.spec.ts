@@ -347,8 +347,9 @@ for (const locale of ["en", "ar"] as const) {
         await route.fulfill({ response, json: { ...(row as object), communityId: "invalid" } });
       });
       await page.goto(`/${locale}/notifications`);
-      const open = page.locator(`#notification-${notificationId}`).getByRole("button", { name: notificationText[locale].open, exact: true });
-      await open.click(); await expect(page.getByRole("main").getByRole("status")).toHaveText(notificationText[locale].failed);
+      // Stage 6: each notification row is one button with the #notification-<id> id.
+      const open = page.locator(`#notification-${notificationId}`);
+      await open.click(); await expect(page.getByRole("main").getByRole("status")).toHaveText(notificationText[locale].openFailed);
       await expect(page.getByRole("main").getByRole("status")).toBeFocused(); await expect(open).toBeEnabled();
       await page.unroute(`**${path}`); await open.click();
       await expect(page.locator(`#comment-${replyId}`)).toBeFocused();
@@ -374,7 +375,7 @@ for (const locale of ["en", "ar"] as const) {
       await expect(page).toHaveURL(`${origin}/${locale}/profile`); await expect(page.locator("#display-name")).toBeFocused();
       expect(refreshes).toEqual([]);
       await openNotificationsFromShell(page, locale);
-      await expect(page.getByText(`${notificationText[locale].unread}: ${(0).toLocaleString(locale)}`, { exact: true })).toBeVisible();
+      await expect(page.getByText(notificationText[locale].allRead, { exact: true })).toBeVisible();
     } finally { await member.close(); }
   });
 
@@ -481,7 +482,7 @@ for (const locale of ["en", "ar"] as const) {
         // Removing a synthetic query through the inbox link requests a new
         // server snapshot at the same pathname, rather than reusing the route.
         await page.goto(`/${locale}/notifications${destination === "refresh" ? "?snapshot=before-read" : ""}`);
-        await page.locator(`#notification-${notificationId}`).getByRole("button", { name: notificationText[locale].open, exact: true }).click();
+        await page.locator(`#notification-${notificationId}`).click();
         await expect(page.locator("html")).toHaveAttribute("data-notification-waiting", "true");
         expect((await (await context.request.get("/api/notifications")).json()).items[0].read).toBe(true);
         const nextLocale = destination === "locale" ? locale === "en" ? "ar" : "en" : locale;
@@ -492,8 +493,8 @@ for (const locale of ["en", "ar"] as const) {
         await expect(page).toHaveURL(`${origin}${nextPath}`);
         const focus = destination === "profile" ? page.locator("#display-name") : headerHomeLink(page, nextLocale);
         if (destination !== "profile") {
-          await expect(page.getByText(`${notificationText[nextLocale].unread}: ${(0).toLocaleString(nextLocale)}`, { exact: true })).toBeVisible();
-          await expect(page.locator(`#notification-${notificationId}`).getByRole("button", { name: notificationText[nextLocale].open, exact: true })).toBeEnabled();
+          await expect(page.getByText(notificationText[nextLocale].allRead, { exact: true })).toBeVisible();
+          await expect(page.locator(`#notification-${notificationId}`)).toBeEnabled();
         }
         await focus.focus(); await releaseResponse(page);
         await expect(page).toHaveURL(`${origin}${nextPath}`); await expect(focus).toBeFocused();
@@ -501,8 +502,8 @@ for (const locale of ["en", "ar"] as const) {
         // Ignoring stale client work must retain the server read. A current
         // retry still opens the authorized destination and gives it focus.
         if (destination === "profile") await openNotificationsFromShell(page, nextLocale);
-        const card = page.locator(`#notification-${notificationId}`); await expect(card).toContainText(notificationText[nextLocale].read);
-        await card.getByRole("button", { name: notificationText[nextLocale].open, exact: true }).click();
+        const card = page.locator(`#notification-${notificationId}`); await expect(card).toHaveAttribute("data-unread", "false");
+        await card.click();
         await expect(page).toHaveURL(`${origin}/${nextLocale}/communities/${id}/posts/${postId}?notification=${notificationId}`);
         await expect(page.locator(`#comment-${replyId}`)).toBeFocused();
       } finally { await member.close(); }
@@ -666,7 +667,7 @@ for (const locale of ["en", "ar"] as const) {
       const ownerPage = await context.newPage(); await ownerPage.setViewportSize({ width: 1280, height: 900 }); await ownerPage.goto(`/${locale}/notifications`);
       await expect(ownerPage.getByText(new RegExp(notifications.upvote))).toHaveCount(3);
       const replyNotification = await fixture(async client => (await client.query<{ id: string }>('SELECT id FROM "Notification" WHERE "commentId"=$1 AND kind=\'UPVOTE\'', [replyId])).rows[0].id);
-      await ownerPage.locator(`#notification-${replyNotification}`).getByRole("button", { name: notifications.open, exact: true }).click();
+      await ownerPage.locator(`#notification-${replyNotification}`).click();
       await expect(ownerPage.locator(`#comment-${replyId}`)).toBeFocused();
       expect(await ownerPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     } finally { await member.close(); }

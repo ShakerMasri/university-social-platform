@@ -10,8 +10,15 @@ import { commentText } from "../../src/i18n/comments";
 import { notificationText } from "../../src/i18n/notifications";
 import { paginationText } from "../../src/i18n/pagination";
 import { pressWhenReady } from "./keyboard-ready";
+import { shellText, withUnreadCount } from "../../src/i18n/shell";
+import { formatDateTime } from "../../src/ui/display-time";
 
-
+// Stage 6 (b) rewrote the inbox cases for the rebuilt notifications page:
+// each notification is one button (#notification-<id>) whose unread state is
+// data-unread plus a hidden "Unread" word; the summary line gives the count.
+// Every inbox security case of the Stage 6 inventory is kept (owner checks,
+// membership removal and rejoin, superseded responses, revoked paging, HTTP
+// boundaries). Reply cases are unchanged.
 test.use({ trace: "off", screenshot: "off", video: "off" });
 const origin = "http://127.0.0.1:3100", communities: string[] = [];
 const post = (request: APIRequestContext, path: string, data: object) => request.post(path, { data, headers: { Origin: origin } });
@@ -81,17 +88,24 @@ for (const locale of ["en", "ar"] as const) {
       const page = await context.newPage(); await page.setViewportSize({ width: 360, height: 800 }); await page.goto(`/${locale}/notifications`);
       await expect(page.getByRole("heading", { name: text.title, exact: true })).toBeVisible();
       const newest = page.locator(`#notification-${inbox.items[0].id}`);
-      await pressWhenReady(newest.getByRole("button", { name: text.open }));
+      await expect(newest).toHaveAttribute("data-unread", "true");
+      await expect(newest).toContainText(shellText[locale].unreadMarker);
+      await expect(page.getByText(text.unreadCount.replace("{count}", (2).toLocaleString(locale)), { exact: true })).toBeVisible();
+      await pressWhenReady(newest);
       await expect(page).toHaveURL(new RegExp(`notification=${inbox.items[0].id}`));
       await expect(page.locator(`#comment-${root}`)).toBeVisible(); await expect(page.locator(`#comment-${reply}`)).toContainText("Deep linked reply رد");
       await expect(page.getByRole("button", { name: replyText[locale].first, exact: true })).toBeVisible();
       await openNotificationsFromShell(page, locale);
-      await expect(page.locator(`#notification-${inbox.items[0].id}`).locator("p").first()).toHaveText(`${text.read} · ${text.comment}`);
-      await page.getByRole("button", { name: text.markAll, exact: true }).focus(); await page.keyboard.press("Enter");
+      const opened = page.locator(`#notification-${inbox.items[0].id}`);
+      await expect(opened).toHaveAttribute("data-unread", "false");
+      await expect(opened).not.toContainText(shellText[locale].unreadMarker);
+      await expect(opened).toContainText(text.comment);
+      await pressWhenReady(page.getByRole("button", { name: text.markAll, exact: true }));
       await expect(page.getByRole("main").getByRole("status").filter({ hasText: text.marked })).toBeFocused();
       await expect(page.getByRole("button", { name: text.markAll, exact: true })).toBeDisabled();
       expect((await (await context.request.get("/api/notifications")).json()).unread).toBe(0);
-      await page.reload(); await expect(page.locator("main article").filter({ hasText: text.unread })).toHaveCount(0);
+      await page.reload(); await expect(page.locator('main [data-unread="true"]')).toHaveCount(0);
+      await expect(page.getByText(text.allRead, { exact: true })).toBeVisible();
       await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     } finally { await member.close(); }
@@ -105,15 +119,16 @@ for (const locale of ["en", "ar"] as const) {
       const old = (await (await member.request.get("/api/notifications")).json()).items[0] as { id: string };
       const page = await member.newPage(); await page.goto(`/${locale}/notifications`); await expect(page.locator(`#notification-${old.id}`)).toBeVisible();
       await post(member.request, `/api/communities/${id}/memberships`, { action: "leave" });
-      await page.locator(`#notification-${old.id}`).getByRole("button", { name: text.open }).click();
-      await expect(page.locator("main article")).toHaveCount(0); await expect(page.getByText(text.empty, { exact: true })).toBeVisible();
+      await page.locator(`#notification-${old.id}`).click();
+      await expect(page.locator('main [id^="notification-"]')).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: text.empty, exact: true })).toBeVisible();
       expect((await post(member.request, `/api/notifications/${old.id}/open`, {})).status()).toBe(404);
       const link = `/${locale}/communities/${id}/posts/${announcement.postId}?notification=${old.id}`;
       const inaccessible = await (await member.request.get(link)).text(); expect(inaccessible).not.toContain("Vote ANNOUNCEMENT");
       expect((await member.request.get(`/api/communities/${id}/posts/${announcement.postId}`)).status()).toBe(200);
       await content(context, id, "ANNOUNCEMENT");
       await post(member.request, `/api/communities/${id}/memberships`, { action: "join" });
-      await page.reload(); await expect(page.locator(`#notification-${old.id}`)).toContainText(text.unread);
+      await page.reload(); await expect(page.locator(`#notification-${old.id}`)).toHaveAttribute("data-unread", "true");
       expect((await (await member.request.get("/api/notifications")).json()).items).toHaveLength(1);
       await page.goto(link); await expect(page.getByRole("heading", { name: "Vote ANNOUNCEMENT" })).toBeVisible();
     } finally { await member.close(); }
@@ -245,7 +260,7 @@ test("a superseded inbox response cannot restore the unread count after mark-all
     await inbox.getByRole("button", { name: notificationText.en.more, exact: true }).click();
     await expect(inbox.locator("html")).toHaveAttribute("data-inbox-body-waiting", "true");
     await inbox.getByRole("button", { name: notificationText.en.markAll, exact: true }).click();
-    await expect(inbox.getByText("Unread: 0", { exact: true })).toBeVisible();
+    await expect(inbox.getByText(notificationText.en.allRead, { exact: true })).toBeVisible();
     await inbox.evaluate(async () => {
       document.dispatchEvent(new Event("release-inbox-body"));
       // Let the released promise and any React state updates commit before
@@ -253,7 +268,7 @@ test("a superseded inbox response cannot restore the unread count after mark-all
       await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
     });
     await expect(inbox.locator("html")).toHaveAttribute("data-inbox-body-released", "true");
-    await expect(inbox.getByText("Unread: 0", { exact: true })).toBeVisible();
+    await expect(inbox.getByText(notificationText.en.allRead, { exact: true })).toBeVisible();
     await expect(inbox.getByRole("button", { name: notificationText.en.markAll, exact: true })).toBeDisabled();
   } finally { await member.close(); }
 });
@@ -336,7 +351,7 @@ test("inbox pagination drops revoked communities and HTTP boundaries isolate own
     await post(context.request, `/api/communities/${removed}/memberships`, { action: "remove", userId: recipient });
     await page.getByRole("button", { name: notificationText.en.more, exact: true }).scrollIntoViewIfNeeded();
     await expect(page.getByText("Private notification title", { exact: true })).toHaveCount(0);
-    await expect(page.getByText("Unread: 21", { exact: true })).toBeVisible();
+    await expect(page.getByText(notificationText.en.unreadCount.replace("{count}", "21"), { exact: true })).toBeVisible();
     const fresh = await (await member.request.get("/api/notifications")).json(); expect(fresh.scope).not.toBe(initial.scope);
     expect((await member.request.get(`/api/notifications?after=${initial.items[0].id}`)).status()).toBe(404);
     await page.route("**/api/notifications/read-all", route => route.abort("failed"));
@@ -349,3 +364,147 @@ test("inbox pagination drops revoked communities and HTTP boundaries isolate own
     expect(await fixture(async client => (await client.query('SELECT count(*) FROM "Notification" WHERE "recipientId"=$1 AND "readAt" IS NULL', [recipient])).rows[0].count)).toBe("2");
   } finally { await member.close(); await anonymous.close(); }
 });
+
+// Stage 6 decision 5 (Stage 8 item P3-c moved here): when an open request
+// reaches the server but its response is lost, the header must still show
+// the server's count. Also decision 1: notification times use the campus
+// time zone on the page and in the header preview, whatever the browser's.
+for (const locale of ["en", "ar"] as const) {
+  test(`${locale}: a lost open response still corrects the header count, and times use the campus zone`, async ({ context, browser }) => {
+    await signIn(context); const id = await space(context), text = notificationText[locale], shell = shellText[locale];
+    const member = await browser.newContext({ baseURL: origin, timezoneId: "America/New_York" });
+    try {
+      const recipient = await signIn(member); await post(member.request, `/api/communities/${id}/memberships`, { action: "join" });
+      const instant = "2024-12-31T23:30:00.000Z", posts = [randomUUID(), randomUUID()];
+      await fixture(async client => {
+        for (const [index, postId] of posts.entries()) {
+          await client.query('INSERT INTO "Post" (id,"communityId",type,title,body) VALUES ($1,$2,\'ANNOUNCEMENT\',$3,\'Body\')', [postId, id, `Lost reply ${index} ${postId.slice(0, 8)}`]);
+          await client.query('INSERT INTO "Notification" (id,"recipientId","postId","eventKey",kind,"createdAt") VALUES ($1,$2,$3,$3,\'ANNOUNCEMENT\',$4::timestamptz-($5::int*interval \'1 minute\'))', [randomUUID(), recipient, postId, instant, index]);
+        }
+      });
+      const inbox = await (await member.request.get("/api/notifications")).json() as { items: { id: string; createdAt: string }[] };
+      const page = await member.newPage(), problems: string[] = [];
+      page.on("pageerror", error => problems.push(error.message));
+      page.on("console", message => { if (message.type() === "error") problems.push(message.text()); });
+      await page.goto(`/${locale}/notifications`);
+      const bell = (count: number) => page.getByRole("banner").getByRole("button", { name: count ? withUnreadCount(shell.notificationsUnread, count, locale) : text.title, exact: true });
+      await expect(bell(2)).toBeVisible();
+      // Campus time (UTC+2), not the browser's New York time.
+      const first = page.locator(`#notification-${inbox.items[0].id}`);
+      const expected = formatDateTime(new Date(inbox.items[0].createdAt), locale, "Asia/Hebron");
+      await expect(first.locator("time")).toHaveText(expected);
+      await expect(first.locator("time")).toHaveAttribute("datetime", new Date(inbox.items[0].createdAt).toISOString());
+      // The server marks it read, then the response is lost.
+      const open = "**/api/notifications/*/open";
+      await page.route(open, async route => { await route.fetch(); await route.abort("failed"); });
+      await pressWhenReady(first);
+      await expect(page.getByRole("main").getByRole("status").filter({ hasText: text.openFailed })).toBeFocused();
+      await expect(bell(1)).toBeVisible();
+      await expect(page.getByText(text.unreadCount.replace("{count}", (1).toLocaleString(locale)), { exact: true })).toBeVisible();
+      // The header preview: same campus time, and the same correction.
+      await pressWhenReady(bell(1));
+      const preview = page.getByRole("region", { name: shell.notificationsPreview, exact: true });
+      const second = preview.getByRole("button").filter({ hasText: `Lost reply 1 ${posts[1].slice(0, 8)}` });
+      await expect(preview.getByRole("button").filter({ hasText: `Lost reply 0 ${posts[0].slice(0, 8)}` }).locator("time")).toHaveText(expected);
+      await second.click();
+      await expect(preview.getByRole("alert")).toHaveText(shell.notificationsOpenFailed);
+      await expect(bell(0)).toBeVisible();
+      // The page's summary follows the preview's correction (re-review P3-1).
+      await expect(page.getByText(text.allRead, { exact: true })).toBeVisible();
+      await page.unroute(open);
+      // The rows show the server's read state on the next load.
+      await page.reload();
+      await expect(page.locator('main [data-unread="true"]')).toHaveCount(0);
+      await expect(page.getByText(text.allRead, { exact: true })).toBeVisible();
+      expect(await fixture(async client => (await client.query('SELECT count(*)::int AS count FROM "Notification" WHERE "recipientId"=$1 AND "readAt" IS NULL', [recipient])).rows[0].count)).toBe(0);
+      expect(problems.filter(message => /hydrat|#418|#419|#423|#425/i.test(message))).toEqual([]);
+    } finally { await member.close(); }
+  });
+}
+
+// Stage 6 review P3-3: the rate-limited open, a late count read that must not
+// undo a newer "Mark all as read" (one change counter for every surface), and
+// a lost "Mark all as read" response.
+for (const locale of ["en", "ar"] as const) {
+  test(`${locale}: rate-limited opens explain themselves, late counts cannot undo Mark all, and a lost Mark all still clears the header`, async ({ context, browser }) => {
+    await signIn(context); const id = await space(context), text = notificationText[locale], shell = shellText[locale];
+    const member = await browser.newContext({ baseURL: origin });
+    try {
+      const recipient = await signIn(member); await post(member.request, `/api/communities/${id}/memberships`, { action: "join" });
+      const seed = (count: number) => fixture(async client => {
+        for (let index = 0; index < count; index++) {
+          const postId = randomUUID();
+          await client.query('INSERT INTO "Post" (id,"communityId",type,title,body) VALUES ($1,$2,\'ANNOUNCEMENT\',$3,\'Body\')', [postId, id, `Counted ${postId.slice(0, 8)}`]);
+          await client.query('INSERT INTO "Notification" (id,"recipientId","postId","eventKey",kind,"createdAt") VALUES ($1,$2,$3,$3,\'ANNOUNCEMENT\',now()-($4::int*interval \'1 second\'))', [randomUUID(), recipient, postId, index]);
+        }
+      });
+      const unreadInDatabase = () => fixture(async client => (await client.query<{ count: number }>('SELECT count(*)::int AS count FROM "Notification" WHERE "recipientId"=$1 AND "readAt" IS NULL', [recipient])).rows[0].count);
+      await seed(2);
+      const page = await member.newPage(); await page.goto(`/${locale}/notifications`);
+      const bell = (count: number) => page.getByRole("banner").getByRole("button", { name: count ? withUnreadCount(shell.notificationsUnread, count, locale) : text.title, exact: true });
+      const status = page.getByRole("main").getByRole("status");
+      const rows = page.locator('main [id^="notification-"]');
+      await expect(bell(2)).toBeVisible();
+      // 429: the budget message, focused; nothing changed, so no count read.
+      const open = "**/api/notifications/*/open";
+      let countReads = 0;
+      const countRead429 = (request: { url(): string; method(): string }) => { if (new URL(request.url()).pathname === "/api/notifications" && request.method() === "GET") countReads++; };
+      page.on("request", countRead429);
+      await page.route(open, route => route.fulfill({ status: 429, contentType: "application/json", body: '{"ok":false}' }));
+      await pressWhenReady(rows.first());
+      await expect(status.filter({ hasText: text.rate })).toBeFocused();
+      await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      page.off("request", countRead429);
+      expect(countReads).toBe(0);
+      await expect(bell(2)).toBeVisible();
+      expect(await unreadInDatabase()).toBe(2);
+      await page.unroute(open);
+      // A lost open starts a count read; hold its answer (it says 1) until
+      // after a successful Mark all. The late 1 must not come back.
+      let release!: () => void; const held = new Promise<void>(done => { release = done; });
+      // No { times: 1 }: Playwright continues a held request as soon as its
+      // expiring route is removed, so the answer would not arrive late.
+      let countRead = false, countDelivered = false, holdNext = true;
+      const countRoute = "**/api/notifications";
+      await page.route(countRoute, async route => {
+        if (route.request().method() !== "GET" || !holdNext) return route.fallback();
+        holdNext = false;
+        const response = await route.fetch(); countRead = true; await held;
+        await route.fulfill({ response }); countDelivered = true;
+      });
+      await page.route(open, async route => { await route.fetch(); await route.abort("failed"); });
+      await pressWhenReady(rows.first());
+      await expect(status.filter({ hasText: text.openFailed })).toBeFocused();
+      await expect.poll(() => countRead).toBe(true);
+      await page.unroute(open);
+      await pressWhenReady(page.getByRole("button", { name: text.markAll, exact: true }));
+      await expect(status.filter({ hasText: text.marked })).toBeFocused();
+      await expect(bell(0)).toBeVisible();
+      // Record every count the header is told from here on; the late read
+      // must not announce one.
+      await page.evaluate(() => {
+        const seen: number[] = []; (window as unknown as { lateCounts: number[] }).lateCounts = seen;
+        window.addEventListener("usp:unread-count", event => seen.push((event as CustomEvent<number>).detail));
+      });
+      const lateAnswer = page.waitForResponse(response => new URL(response.url()).pathname === "/api/notifications" && response.request().method() === "GET");
+      release();
+      await (await lateAnswer).finished();
+      await expect.poll(() => countDelivered).toBe(true);
+      await page.unroute(countRoute);
+      await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      expect(await page.evaluate(() => (window as unknown as { lateCounts: number[] }).lateCounts)).toEqual([]);
+      await expect(bell(0)).toBeVisible();
+      await expect(page.getByText(text.allRead, { exact: true })).toBeVisible();
+      expect(await unreadInDatabase()).toBe(0);
+      // A lost Mark all (the server cleared them): the header and summary still reach 0.
+      await seed(1); await page.reload();
+      await expect(bell(1)).toBeVisible();
+      await page.route("**/api/notifications/read-all", async route => { await route.fetch(); await route.abort("failed"); });
+      await pressWhenReady(page.getByRole("button", { name: text.markAll, exact: true }));
+      await expect(status.filter({ hasText: text.failed })).toBeFocused();
+      await expect(bell(0)).toBeVisible();
+      await expect(page.getByText(text.allRead, { exact: true })).toBeVisible();
+      expect(await unreadInDatabase()).toBe(0);
+    } finally { await member.close(); }
+  });
+}

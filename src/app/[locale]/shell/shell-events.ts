@@ -6,8 +6,25 @@
 const notificationReadEvent = "usp:notification-read";
 const displayNameEvent = "usp:display-name";
 
+// One counter for every change to the viewer's notification state in this
+// tab, from any surface (notifications page, header preview, Home's panel):
+// an action starting, an item marked read, all cleared, or a fresh count. A
+// count read earlier is stale once the counter has moved (review P3-2).
+let notificationChanges = 0;
+
+/** Marks a notification action as started, so older count reads are ignored. */
+export function noteNotificationChange() {
+  notificationChanges += 1;
+}
+
+/** The current change counter; compare it before and after a count read. */
+export function notificationChangeCount() {
+  return notificationChanges;
+}
+
 /** Opening a notification just marked it read (the server said so). */
 export function announceNotificationRead() {
+  noteNotificationChange();
   window.dispatchEvent(new Event(notificationReadEvent));
 }
 
@@ -20,6 +37,7 @@ const notificationsClearedEvent = "usp:notifications-cleared";
 
 /** Every notification the user can see was just marked read. */
 export function announceNotificationsCleared() {
+  noteNotificationChange();
   window.dispatchEvent(new Event(notificationsClearedEvent));
 }
 
@@ -32,6 +50,7 @@ const unreadCountEvent = "usp:unread-count";
 
 /** A page just read the server's unread count (for example Home's side panel). */
 export function announceUnreadCount(count: number) {
+  noteNotificationChange();
   window.dispatchEvent(new CustomEvent<number>(unreadCountEvent, { detail: count }));
 }
 
