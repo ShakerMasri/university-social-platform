@@ -8,9 +8,10 @@ import { TextField } from "@/ui/components/field";
 
 /**
  * Shown when the browser refuses the clipboard: the link, selected in a
- * read-only field, to copy by hand. Closing returns focus to Share.
+ * read-only field, to copy by hand. Closing returns focus to Share; if the
+ * card is replaced or removed while it is open, `fallbackFocus` picks a card.
  */
-export default function ShareFallback({ locale, url, onClose }: { locale: Locale; url: string; onClose: () => void }) {
+export default function ShareFallback({ locale, url, onClose, fallbackFocus }: { locale: Locale; url: string; onClose: () => void; fallbackFocus: () => HTMLElement | null }) {
   const text = shareText[locale];
   const fieldId = useId();
   // After the dialog has opened (showModal focuses its first control), move
@@ -23,7 +24,7 @@ export default function ShareFallback({ locale, url, onClose }: { locale: Locale
     return () => cancelAnimationFrame(frame);
   }, [fieldId]);
   return (
-    <Dialog open onClose={onClose} title={text.fallbackTitle} description={text.fallbackBody} closeLabel={uiText[locale].close}>
+    <Dialog open onClose={onClose} fallbackFocus={fallbackFocus} title={text.fallbackTitle} description={text.fallbackBody} closeLabel={uiText[locale].close}>
       <TextField id={fieldId} label={text.linkLabel} value={url} readOnly dir="ltr" onFocus={(event) => event.currentTarget.select()} data-share-link="" />
     </Dialog>
   );

@@ -565,10 +565,18 @@ function focusedBrowserArguments(): string[] {
   const specs = (process.env.USP_E2E_SPECS ?? "").split(",").map(spec => spec.trim()).filter(Boolean);
   if (specs.length === 0) throw new Error("Set USP_E2E_SPECS to one or more tests/e2e/*.spec.ts files");
   for (const spec of specs) if (!/^tests\/e2e\/[a-z0-9-]+\.spec\.ts$/.test(spec) || !existsSync(resolve(spec))) throw new Error(`Unknown browser spec: ${spec}`);
+  return [...specs, ...grepAndRepeatArguments(), "--project=chromium"];
+}
+// Optional USP_E2E_GREP and USP_E2E_REPEAT, for the focused and shell groups
+// (the shell group's specs are not in the main group the focused run uses).
+function grepAndRepeatArguments(): string[] {
   const repeat = Number(process.env.USP_E2E_REPEAT ?? "1");
   if (!Number.isInteger(repeat) || repeat < 1 || repeat > 20) throw new Error("USP_E2E_REPEAT must be an integer from 1 to 20");
   const grep = process.env.USP_E2E_GREP;
-  return [...specs, ...(grep ? ["--grep", grep] : []), `--repeat-each=${repeat}`, "--project=chromium"];
+  // Say so whenever a filter or repeat is active, so a value left in the
+  // shell from an earlier run never narrows or repeats a full gate silently.
+  if (grep || repeat !== 1) console.log(`Browser run narrowed: USP_E2E_GREP=${grep ? JSON.stringify(grep) : "(none)"}, USP_E2E_REPEAT=${repeat}`);
+  return [...(grep ? ["--grep", grep] : []), `--repeat-each=${repeat}`];
 }
 async function identityBrowserGroup(m: LocalManifest, group: "empty" | "main" | "archive" | "messaging" | "zoom" | "feed" | "components" | "shell" | "focus") {
   verifyResources(m);
@@ -587,7 +595,7 @@ async function identityBrowserGroup(m: LocalManifest, group: "empty" | "main" | 
   }
   // UI rebuild component preview only; the full main group also runs this spec.
   if (group === "components") testArguments.push("tests/e2e/ui-components.spec.ts", "--project=chromium");
-  if (group === "shell") testArguments.push(...shellSpecs, "--project=chromium");
+  if (group === "shell") testArguments.push(...shellSpecs, ...grepAndRepeatArguments(), "--project=chromium");
   // The Playwright config treats "focus" like the main group.
   if (group === "focus") testArguments.push(...focusedBrowserArguments());
   const record: DatabaseRecord = { name: `usp_m1b_${m.owner}_test_${randomBytes(6).toString("hex")}`, kind: "test", ready: false };

@@ -29,7 +29,8 @@ function wording(locale: Locale, action: MembershipAction, visibility: "PUBLIC" 
  * then the page re-renders from the server.
  *
  * `focusAfter`: the id of an element to focus on success, for actions that
- * remove this button's row (approve, reject, remove), so focus is not lost.
+ * remove this button (approve, reject, remove, or a request that becomes
+ * "Request pending"), so focus is not lost.
  * `subject`: extra words in the accessible name (the member's user id), so
  * several rows with the same name stay distinguishable.
  */

@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useEffectEvent, useId, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, useSyncExternalStore, type Ref } from "react";
 import { usePathname } from "next/navigation";
 import type { Locale } from "@/i18n/locales";
 import { newCountLabel, newCountText } from "@/i18n/new-counts";
@@ -14,10 +14,19 @@ import styles from "./shell.module.css";
 
 /** A shown community with the server time its count was read. */
 type Row = NavCommunityList["items"][number] & { countedAt: number };
-export type NavState = { status: "ok"; items: Row[]; total: number } | { status: "failed" } | { status: "loading" };
+/**
+ * `retry` on a failure: "pending" while Try again is loading, "failed" when
+ * that retry failed too. Try again stays in place (busy) meanwhile, so the
+ * keyboard focus on it is never lost.
+ */
+export type NavState = { status: "ok"; items: Row[]; total: number } | { status: "failed"; retry?: "pending" | "failed" } | { status: "loading" };
 
-/** Keep in step with the side navigation's breakpoint in shell.module.css. */
-const wideQuery = "(min-width: 48rem)";
+/**
+ * Keep in step with the side navigation's breakpoint in shell.module.css,
+ * which hides it at `(width < 48rem)`. Range syntax on both sides leaves no
+ * band at fractional zoom widths where neither rule applies.
+ */
+const wideQuery = "(width >= 48rem)";
 function subscribeWide(onChange: () => void) {
   const query = window.matchMedia(wideQuery);
   query.addEventListener("change", onChange);
@@ -48,15 +57,17 @@ export function NavCommunities({ locale, refreshKey }: { locale: Locale; refresh
   const wide = useSyncExternalStore(subscribeWide, wideNow, wideOnServer);
   const [state, setState] = useState<NavState>({ status: "loading" });
   const request = useRef<AbortController | null>(null);
+  const nav = useRef<HTMLElement>(null), focusAfterRetry = useRef(false);
 
   // Leaving a community's page ends that visit (any width).
   useEffect(() => { followPathname(pathname); }, [pathname]);
 
-  async function load(showLoading: boolean) {
+  async function load(showLoading: boolean, retrying = false) {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
-    if (showLoading) setState({ status: "loading" });
+    if (retrying) setState({ status: "failed", retry: "pending" });
+    else if (showLoading) setState({ status: "loading" });
     try {
       const response = await fetch(`/api/communities/mine/new-counts?locale=${locale}`, { cache: "no-store", signal: controller.signal });
       if (!response.ok) throw new Error("Communities unavailable");
@@ -64,7 +75,7 @@ export function NavCommunities({ locale, refreshKey }: { locale: Locale; refresh
       if (request.current === controller) setState(fromList(list));
     } catch {
       // A reload that fails keeps the list already shown.
-      if (request.current === controller) setState(current => current.status === "ok" && !showLoading ? current : { status: "failed" });
+      if (request.current === controller) setState(current => current.status === "ok" && !showLoading ? current : retrying ? { status: "failed", retry: "failed" } : { status: "failed" });
     }
   }
   const reload = useEffectEvent((showLoading: boolean) => { void load(showLoading); });
@@ -81,22 +92,37 @@ export function NavCommunities({ locale, refreshKey }: { locale: Locale; refresh
     ...current, items: current.items.map(item => counts.has(item.id) && countedAt > item.countedAt ? { ...item, newCount: counts.get(item.id)!, countedAt } : item),
   })), []);
   useEffect(() => () => request.current?.abort(), []);
+  // A successful Try again replaces the button with the list: keep keyboard
+  // focus in this navigation, on its first link, instead of the page.
+  useEffect(() => {
+    if (state.status === "loading" || (state.status === "failed" && state.retry === "pending")) return;
+    if (!focusAfterRetry.current) return;
+    focusAfterRetry.current = false;
+    const active = document.activeElement;
+    if (state.status === "ok" && (!active || active === document.body || nav.current?.contains(active))) nav.current?.querySelector<HTMLElement>("a")?.focus();
+  }, [state]);
 
   if (!wide) return null;
-  return <NavCommunitiesList locale={locale} state={state} pathname={pathname} onRetry={() => void load(true)} />;
+  return <NavCommunitiesList locale={locale} state={state} pathname={pathname} listRef={nav}
+    onRetry={() => { focusAfterRetry.current = true; void load(true, true); }} />;
 }
 
 /** The list's markup for each state. */
-export function NavCommunitiesList({ locale, state, pathname, onRetry }: { locale: Locale; state: NavState; pathname: string; onRetry: () => void }) {
+export function NavCommunitiesList({ locale, state, pathname, onRetry, listRef }: {
+  locale: Locale; state: NavState; pathname: string; onRetry: () => void; listRef?: Ref<HTMLElement>;
+}) {
   const text = newCountText[locale], labelId = useId(), shown = useOpenedCommunities();
+  const retry = state.status === "failed" ? state.retry : undefined;
   return (
-    <nav aria-labelledby={labelId} className={styles.navCommunities}>
+    <nav ref={listRef} aria-labelledby={labelId} className={styles.navCommunities}>
       <p id={labelId} className={styles.navCommunitiesLabel}>{text.myCommunities}</p>
       {state.status === "loading" && <p className={styles.navCommunitiesNote}>{text.loading}</p>}
       {state.status === "failed" && (
         <div className={styles.navCommunitiesNote}>
           <p>{text.failed}</p>
-          <Button variant="secondary" size="compact" onClick={onRetry}>{text.retry}</Button>
+          <Button variant="secondary" size="compact" pending={retry === "pending"} onClick={onRetry}>{text.retry}</Button>
+          {/* Announces only what Try again does: loading, then another failure (the text changes each time, so a repeat is heard again). */}
+          <p role="status" className="ui-visually-hidden">{retry === "pending" ? text.loading : retry === "failed" ? text.failed : ""}</p>
         </div>
       )}
       {state.status === "ok" && (state.items.length === 0

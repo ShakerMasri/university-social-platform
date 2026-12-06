@@ -1,5 +1,5 @@
 "use client";
-import { lazy, Suspense, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useRef, useState, useSyncExternalStore } from "react";
 import type { Locale } from "@/i18n/locales";
 import { shareText } from "@/i18n/share";
 import { Menu, type MenuItem } from "@/ui/components/menu";
@@ -10,6 +10,24 @@ import styles from "./share-menu.module.css";
 
 // Loaded only when the clipboard is refused.
 const ShareFallback = lazy(() => import("./share-fallback"));
+const postCards = 'article[id^="post-"]';
+
+/**
+ * Where focus may go if a list replaces or removes this card while its
+ * dialog is open, in order: this card (if replaced by a new one), the cards
+ * after it, the cards before it (nearest first; cards are focusable,
+ * tabindex -1), then the list's own focusable heading (a cleared feed).
+ * The first that is still on the page wins.
+ */
+function nearbyCards(card: Element | null | undefined) {
+  if (!card) return [];
+  const ids = [...document.querySelectorAll(postCards)].map(node => node.id), index = ids.indexOf(card.id);
+  const cards = index < 0 ? [card.id] : [card.id, ...ids.slice(index + 1), ...ids.slice(0, index).reverse()];
+  const headingId = card.closest("section[aria-labelledby]")?.getAttribute("aria-labelledby");
+  const heading = headingId ? document.getElementById(headingId) : null;
+  return heading?.hasAttribute("tabindex") ? [...cards, heading.id] : cards;
+}
+const firstPresent = (ids: string[]) => ids.map(id => document.getElementById(id)).find(node => node !== null) ?? null;
 
 const noSubscription = () => () => {};
 // Checked in the browser only; the server snapshot keeps the first render
@@ -35,6 +53,7 @@ export function ShareMenu({ locale, communityId, postId, communityPrivate, descr
   const toast = useToast();
   const webShare = useSyncExternalStore(noSubscription, webShareAvailable, () => false);
   const [fallbackUrl, setFallbackUrl] = useState<string | null>(null);
+  const root = useRef<HTMLDivElement>(null), nearby = useRef<string[]>([]);
   const link = () => postShareUrl(window.location.origin, locale, communityId, postId);
 
   async function copyLink() {
@@ -46,6 +65,7 @@ export function ShareMenu({ locale, communityId, postId, communityPrivate, descr
       await navigator.clipboard.writeText(url);
     } catch {
       // Refused or unavailable: show the link to copy by hand instead.
+      nearby.current = nearbyCards(root.current?.closest(postCards));
       setFallbackUrl(url);
       return;
     }
@@ -65,14 +85,14 @@ export function ShareMenu({ locale, communityId, postId, communityPrivate, descr
     ...(webShare ? [{ kind: "action" as const, label: text.shareVia, onSelect: () => void shareVia() }] : []),
   ];
   return (
-    <div className={styles.share}>
+    <div ref={root} className={styles.share}>
       <Menu
         label={text.share} icon={<ShareIcon size={18} />} showLabel size="compact" align="end"
         describedBy={describedBy} note={communityPrivate ? text.privateNote : undefined} items={items}
       />
       {fallbackUrl && (
         <Suspense fallback={null}>
-          <ShareFallback locale={locale} url={fallbackUrl} onClose={() => setFallbackUrl(null)} />
+          <ShareFallback locale={locale} url={fallbackUrl} onClose={() => setFallbackUrl(null)} fallbackFocus={() => firstPresent(nearby.current)} />
         </Suspense>
       )}
     </div>

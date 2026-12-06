@@ -9,6 +9,7 @@ import { voteText } from "../../src/i18n/votes";
 import { postText } from "../../src/i18n/posts";
 import { replyText } from "../../src/i18n/replies";
 import { uiText } from "../../src/i18n/ui";
+import { communityText } from "../../src/i18n/communities";
 
 // Votes on posts, comments and replies (Stage 3 part (a); security cases V1–V4
 // and N1–N2 in docs/plans/ui-redesign.md). Owner decision 2026-11-29: only the
@@ -207,6 +208,9 @@ for (const locale of ["en", "ar"] as const) {
           } finally { release(); await page.unroute(`**${path}`); }
           await pressWhenReady(area.getByRole("button", { name: text.retry, exact: true }));
           await expect(add).toHaveAttribute("aria-pressed", String(active));
+          // Confirmed: Retry goes away, and its keyboard focus moves to Upvote instead of the page.
+          await expect(area.getByRole("button", { name: text.retry, exact: true })).toHaveCount(0);
+          await expect(add).toBeFocused();
           await expect(upCount(group)).toHaveText(upText(locale, active ? 1 : 0));
         }
       }
@@ -301,8 +305,8 @@ test("votes: forged authority, input bounds, CSRF, self-votes, scoped parents an
   } finally { await memberContext.close(); }
 });
 
-for (const kind of ["post", "comment"] as const) {
-  test(`votes: ${kind} denial after private membership removal refreshes to the plain no-access page`, async ({ context, browser }) => {
+for (const locale of ["en", "ar"] as const) for (const kind of ["post", "comment"] as const) {
+  test(`votes: ${locale}: ${kind} denial after private membership removal refreshes to the plain no-access page, with focus on its heading`, async ({ context, browser }) => {
     await signIn(context); const id = await space(context, "PRIVATE"), target = await content(context, id);
     const memberContext = await browser.newContext({ baseURL: origin });
     try {
@@ -310,19 +314,76 @@ for (const kind of ["post", "comment"] as const) {
       await post(memberContext.request, `/api/communities/${id}/memberships`, { action: "join" });
       expect((await vote(memberContext.request, target.postPath, true)).status()).toBe(404);
       await post(context.request, `/api/communities/${id}/memberships`, { action: "approve", userId: member });
-      const page = await memberContext.newPage(); await page.goto(`/en/communities/${id}/posts/${target.postId}`);
-      const group = voteGroup(page, `${kind}-${kind === "post" ? target.postId : target.commentId}`, "en");
-      await expect(group.getByRole("button", { name: voteText.en.add, exact: true })).toBeEnabled();
+      const page = await memberContext.newPage(); await page.goto(`/${locale}/communities/${id}/posts/${target.postId}`);
+      const group = voteGroup(page, `${kind}-${kind === "post" ? target.postId : target.commentId}`, locale);
+      await expect(group.getByRole("button", { name: voteText[locale].add, exact: true })).toBeEnabled();
       await post(context.request, `/api/communities/${id}/memberships`, { action: "remove", userId: member });
-      await pressWhenReady(group.getByRole("button", { name: voteText.en.add, exact: true }));
-      await expect(page.getByRole("heading", { level: 1, name: uiText.en.deniedTitle, exact: true })).toBeVisible();
+      await pressWhenReady(group.getByRole("button", { name: voteText[locale].add, exact: true }));
+      // The focused vote button is gone with the post: focus lands on the "no access" heading, not the page.
+      await expect(page.getByRole("heading", { level: 1, name: uiText[locale].deniedTitle, exact: true })).toBeFocused();
       await expect(page.getByRole("article")).toHaveCount(0);
-      await expect(page.getByRole("group", { name: voteText.en.group })).toHaveCount(0);
+      await expect(page.getByRole("group", { name: voteText[locale].group })).toHaveCount(0);
       expect(await page.getByRole("main").innerText()).not.toContain("Vote QUESTION");
       const stored = kind === "post"
         ? ['SELECT count(*)::int AS count FROM "PostVote" WHERE "postId"=$1', target.postId]
         : ['SELECT count(*)::int AS count FROM "CommentVote" WHERE "commentId"=$1', target.commentId];
       expect(await fixture(async client => (await client.query<{ count: number }>(stored[0], [stored[1]])).rows[0].count)).toBe(0);
+    } finally { await memberContext.close(); }
+  });
+}
+
+for (const locale of ["en", "ar"] as const) {
+  test(`${locale}: a refused vote on a page that stays readable keeps the control in place and focused`, async ({ context, browser }) => {
+    await signIn(context); const id = await space(context, "PUBLIC"), target = await content(context, id);
+    const memberContext = await browser.newContext({ baseURL: origin });
+    try {
+      const member = await signIn(memberContext); await join(memberContext, context, id, member, false);
+      const page = await memberContext.newPage(); await page.goto(`/${locale}/communities/${id}`);
+      const area = voteArea(page, `post-${target.postId}`), upvote = voteGroup(page, `post-${target.postId}`, locale).getByRole("button", { name: voteText[locale].add, exact: true });
+      // Removed from the public community: it stays readable, but voting is refused.
+      await post(context.request, `/api/communities/${id}/memberships`, { action: "remove", userId: member });
+      await pressWhenReady(upvote);
+      await expect(area.locator("[data-vote-message]")).toHaveText(voteText[locale].unavailable);
+      // After the refresh (the page now offers to join), the control is still there, unavailable and focused.
+      await expect(page.getByText(communityText[locale].joinToPost, { exact: true })).toBeVisible();
+      await expect(upvote).toBeFocused();
+      await expect(upvote).toHaveAttribute("aria-disabled", "true");
+      await page.keyboard.press("Enter");
+      await expect(upvote).toHaveAttribute("aria-pressed", "false");
+      expect(await fixture(async client => (await client.query<{ count: number }>('SELECT count(*)::int AS count FROM "PostVote" WHERE "postId"=$1', [target.postId])).rows[0].count)).toBe(0);
+    } finally { await memberContext.close(); }
+  });
+}
+
+for (const locale of ["en", "ar"] as const) for (const where of ["community", "home"] as const) {
+  test(`${locale}: a Retry refused after removal (${where} page) goes away and leaves focus on the unavailable Upvote`, async ({ context, browser }) => {
+    await signIn(context); const id = await space(context, "PUBLIC"), target = await content(context, id), text = voteText[locale];
+    const memberContext = await browser.newContext({ baseURL: origin });
+    try {
+      const member = await signIn(memberContext); await join(memberContext, context, id, member, false);
+      const page = await memberContext.newPage(); await page.goto(where === "home" ? `/${locale}` : `/${locale}/communities/${id}`);
+      const area = voteArea(page, `post-${target.postId}`), add = voteGroup(page, `post-${target.postId}`, locale).getByRole("button", { name: text.add, exact: true });
+      const retry = area.getByRole("button", { name: text.retry, exact: true });
+      // The first vote gets no answer: Retry is offered.
+      await page.route(`**${target.postPath}`, route => route.abort("failed"));
+      await pressWhenReady(add);
+      await expect(area.locator("[data-vote-message]")).toHaveText(text.failed);
+      await page.unroute(`**${target.postPath}`);
+      // Removed meanwhile: Retry is refused.
+      await post(context.request, `/api/communities/${id}/memberships`, { action: "remove", userId: member });
+      await pressWhenReady(retry);
+      await expect(area.locator("[data-vote-message]")).toHaveText(text.unavailable);
+      // Retry would only mislead now: it is gone, and focus stayed in the control.
+      await expect(retry).toHaveCount(0);
+      await expect(add).toBeFocused();
+      await expect(add).toHaveAttribute("aria-disabled", "true");
+      if (where === "community") {
+        // Still true after the refresh, which keeps this public page readable.
+        await expect(page.getByText(communityText[locale].joinToPost, { exact: true })).toBeVisible();
+        await expect(retry).toHaveCount(0);
+        await expect(add).toBeFocused();
+      }
+      expect(await fixture(async client => (await client.query<{ count: number }>('SELECT count(*)::int AS count FROM "PostVote" WHERE "postId"=$1', [target.postId])).rows[0].count)).toBe(0);
     } finally { await memberContext.close(); }
   });
 }

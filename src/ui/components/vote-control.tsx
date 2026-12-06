@@ -22,6 +22,12 @@ export type VoteControlProps = {
   disabled?: boolean;
   /** A vote is being saved: buttons stay focusable but ignore presses. */
   pending?: boolean;
+  /**
+   * Voting was refused (access changed): buttons stay in place and focusable
+   * (aria-disabled, not disabled) but ignore presses, so keyboard focus on
+   * them is not dropped to the page.
+   */
+  unavailable?: boolean;
   /** Shown as a tooltip on the group, such as why voting is unavailable. */
   hint?: string;
 };
@@ -33,19 +39,19 @@ export type VoteControlProps = {
  * got. The current vote's arrow is filled and aria-pressed. Presentational:
  * the caller saves the vote and reports results.
  */
-export function VoteControl({ upvotes, current, locale, labels, onVote, disabled = false, pending = false, hint }: VoteControlProps) {
+export function VoteControl({ upvotes, current, locale, labels, onVote, disabled = false, pending = false, unavailable = false, hint }: VoteControlProps) {
   const hydrated = useHydrated();
   const id = useId();
   const inactive = disabled || !onVote || !hydrated;
 
   function press(direction: VoteDirection) {
-    if (!pending) onVote?.(direction);
+    if (!pending && !unavailable) onVote?.(direction);
   }
 
   return (
     <div role="group" aria-label={labels.group} className={styles.pill} aria-busy={pending || undefined} title={hint}>
       <button
-        type="button" className={styles.vote} disabled={inactive}
+        type="button" className={styles.vote} disabled={inactive} aria-disabled={unavailable || undefined}
         aria-pressed={current === "up"} aria-label={labels.add}
         aria-describedby={`${id}-up`} onClick={() => press("up")}
       >
@@ -57,7 +63,7 @@ export function VoteControl({ upvotes, current, locale, labels, onVote, disabled
       </button>
       <span className={styles.divider} aria-hidden="true" />
       <button
-        type="button" className={styles.vote} disabled={inactive}
+        type="button" className={styles.vote} disabled={inactive} aria-disabled={unavailable || undefined}
         aria-pressed={current === "down"} aria-label={labels.down}
         onClick={() => press("down")}
       >

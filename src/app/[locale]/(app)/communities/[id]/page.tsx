@@ -116,7 +116,7 @@ export default async function CommunityPage({ params, searchParams }: { params: 
     <div className={styles.page}>
       <p><Link href={`/${locale}/communities`} prefetch={false}>{text.back}</Link></p>
       <header className={styles.communityHeader}>
-        <h1 className={styles.heading}><bdi>{community.name}</bdi></h1>
+        <h1 id="community-page-heading" tabIndex={-1} className={styles.heading}><bdi>{community.name}</bdi></h1>
         <div className={styles.badges}>
           <VisibilityBadge locale={locale} visibility={community.visibility} />
           <RoleBadge locale={locale} item={community} />
@@ -146,7 +146,7 @@ export default async function CommunityPage({ params, searchParams }: { params: 
           <section className={styles.posts} aria-labelledby="posts-heading">
             <h2 id="posts-heading" className="ui-visually-hidden">{text.postsTab}</h2>
             {viewer?.state === "verified"
-              ? <Composer key={id} locale={locale} displayName={viewer.displayName} avatarSeed={viewer.avatarSeed}
+              ? <Composer key={id} locale={locale} displayName={viewer.displayName} avatarSeed={viewer.avatarSeed} refusalFocus="community-page-heading"
                 community={{ id, name: community.name, visibility: community.visibility, isOwner: community.isOwner }} />
               : community.membership !== "MEMBER" && <p className={styles.note}>{text.joinToPost}</p>}
             <CommunityPosts key={`${id}:${postAfter ?? ""}`} locale={locale} communityId={id} initial={posts} />

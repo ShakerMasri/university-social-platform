@@ -22,7 +22,7 @@
   font-weight: var(--weight-semibold);
   cursor: pointer;
 }
-.vote:hover:not(:disabled) {
+.vote:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--color-border);
   color: var(--color-text);
 }
@@ -36,7 +36,8 @@
 .vote[aria-pressed="true"] svg {
   color: var(--color-accent);
 }
-.vote:disabled {
+.vote:disabled,
+.vote[aria-disabled="true"] {
   cursor: not-allowed;
 }
 .count {

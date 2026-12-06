@@ -28,8 +28,11 @@ type Communities =
 /**
  * `fixed`: post only in this community (a community page). There is no
  * picker and nothing is loaded; the server still checks every rule.
+ * `refusalFocus`: with `fixed`, the id of a stable element on that page to
+ * focus when the community refuses the post, because the refreshed page may
+ * no longer show this form.
  */
-export default function ComposerForm({ locale, initialType, onClose, fixed }: { locale: Locale; initialType: PostType; onClose: () => void; fixed?: MemberCommunity }) {
+export default function ComposerForm({ locale, initialType, onClose, fixed, refusalFocus }: { locale: Locale; initialType: PostType; onClose: () => void; fixed?: MemberCommunity; refusalFocus?: string }) {
   const text = homeText[locale], posts = postText[locale], router = useRouter(), hydrated = useHydrated(), toast = useToast();
   const [communities, setCommunities] = useState<Communities>(fixed ? { status: "ready", items: [fixed] } : { status: "loading" });
   const [query, setQuery] = useState(""), [selected, setSelected] = useState(fixed?.id ?? "");
@@ -124,8 +127,14 @@ export default function ComposerForm({ locale, initialType, onClose, fixed }: { 
         if (response.status === 403 || response.status === 404) {
           setUncertain(false);
           // On a community page, re-render it: the server shows what this viewer may now see.
-          // The refreshed page may no longer show this form, so the message also goes to the shell's toast.
-          if (fixed) { notify(text.noAccessHere); toast.notify(text.noAccessHere, "error"); markFocusRecovery(); router.refresh(); }
+          // The refreshed page may no longer show this form, so the message goes only to the
+          // shell's toast (announced once), and focus moves to a stable place on the page first.
+          // If the page becomes "no access", that place goes too and FocusRecovery takes over.
+          if (fixed) {
+            toast.notify(text.noAccessHere, "error");
+            if (refusalFocus) document.getElementById(refusalFocus)?.focus();
+            markFocusRecovery(); router.refresh();
+          }
           else { notify(text.noAccess); void load(true); }
           return;
         }

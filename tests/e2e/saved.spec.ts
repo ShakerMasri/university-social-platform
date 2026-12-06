@@ -6,6 +6,7 @@ import { focusWhenReady, pressWhenReady } from "./keyboard-ready";
 import { readManifest, databaseUrl, assertDatabaseIdentity } from "../../tools/database/targets";
 import { saveText, savedListText } from "../../src/i18n/saved";
 import { shellText } from "../../src/i18n/shell";
+import { uiText } from "../../src/i18n/ui";
 
 // Stage 3 part (c), Save (plan C3 and the owner's approval of 2026-12-01):
 // a Save toggle on post cards and the post page; /saved lists the viewer's
@@ -263,6 +264,28 @@ test("a save refused after access was lost keeps keyboard focus on the button an
     await expect(button).toHaveAttribute("aria-pressed", "false");
   } finally { await owner.close(); await member.close(); }
 });
+
+// Stage 8 (a1) review P2-1: on a private post's own page, a refused save
+// refreshes to "no access"; focus lands on its heading, not the page.
+for (const locale of ["en", "ar"] as const) {
+  test(`${locale}: a save refused on a private post's page moves focus to the "no access" heading`, async ({ browser }) => {
+    const owner = await newContext(browser), member = await newContext(browser);
+    try {
+      await signIn(owner, "Owner");
+      const memberId = await signIn(member, "Member");
+      const hidden = await space(owner, "PRIVATE"), secret = await publish(owner, hidden, "Removed on its page");
+      await membership(member, hidden, "join"); await membership(owner, hidden, "approve", memberId);
+      const page = await member.newPage();
+      await page.goto(`/${locale}/communities/${hidden}/posts/${secret}`);
+      const button = saveButton(page, secret, locale);
+      await focusWhenReady(button);
+      await membership(owner, hidden, "remove", memberId);
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("alert").getByText(saveText[locale].unavailable, { exact: true })).toHaveCount(1);
+      await expect(page.getByRole("heading", { level: 1, name: uiText[locale].deniedTitle, exact: true })).toBeFocused();
+    } finally { await owner.close(); await member.close(); }
+  });
+}
 
 // Review P3-1: a page whose rows are all hidden says so instead of "Nothing saved yet".
 test("more than 105 hidden saves show a neutral line and Next, never the empty message", async ({ browser }) => {

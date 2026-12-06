@@ -23,10 +23,12 @@ const ComposerForm = lazy(loadForm);
  * communities; Announcement is offered only in communities the viewer
  * created. The posts API is unchanged and checks all of this again.
  */
-export function Composer({ locale, displayName, avatarSeed, community }: {
+export function Composer({ locale, displayName, avatarSeed, community, refusalFocus }: {
   locale: Locale; displayName: string | null; avatarSeed: string;
   /** On a community page: post only there, with no community picker. */
   community?: MemberCommunity;
+  /** With `community`: the id of the element to focus if that community refuses the post. */
+  refusalFocus?: string;
 }) {
   const text = homeText[locale], posts = postText[locale], hydrated = useHydrated();
   const [open, setOpen] = useState(false), [initialType, setInitialType] = useState<PostType>("QUESTION");
@@ -58,7 +60,7 @@ export function Composer({ locale, displayName, avatarSeed, community }: {
       <h2 id="composer-heading" className="ui-visually-hidden">{text.composer}</h2>
       {open
         ? <Suspense fallback={<p role="status" className={styles.composerNote}>{text.loadingCommunities}</p>}>
-          <ComposerForm locale={locale} initialType={initialType} fixed={community} onClose={() => { setOpen(false); requestAnimationFrame(() => startRef.current?.focus()); }} />
+          <ComposerForm locale={locale} initialType={initialType} fixed={community} refusalFocus={refusalFocus} onClose={() => { setOpen(false); requestAnimationFrame(() => startRef.current?.focus()); }} />
         </Suspense>
         : <>
           <div className={styles.composerStart}>

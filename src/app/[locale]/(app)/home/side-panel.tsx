@@ -10,7 +10,7 @@ import styles from "./home.module.css";
 const RecentNotifications = lazy(() => import("./recent-notifications"));
 
 /** Keep in step with the side panel's media query in home.module.css. */
-const wideQuery = "(min-width: 75rem)";
+const wideQuery = "(width >= 75rem)";
 
 function subscribeWide(onChange: () => void) {
   const query = window.matchMedia(wideQuery);

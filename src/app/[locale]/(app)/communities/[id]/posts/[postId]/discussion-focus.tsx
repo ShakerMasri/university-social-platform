@@ -1,14 +1,20 @@
 "use client";
 import { useEffect } from "react";
+import { useFocusOnLoad } from "@/app/focus-on-load";
 
 // Only explicit discussion destinations move focus. Ordinary page loads and
-// the site's skip link retain their existing browser behavior.
+// the site's skip link retain their existing browser behavior. On a full page
+// load the destination is focused only if the user has not already put focus
+// somewhere (`useFocusOnLoad`); later hash changes and repeated Replies links
+// are the user's own action and always move it.
 export function DiscussionFocus({ linkedTarget }: { linkedTarget?: string }) {
+  const canMoveFocus = useFocusOnLoad(linkedTarget);
   useEffect(() => {
     const comments = () => {
       if (window.location.hash === "#comments-heading") document.getElementById("comments-heading")?.focus();
     };
     const frame = requestAnimationFrame(() => {
+      if (!canMoveFocus(linkedTarget)) return;
       if (window.location.hash === "#comments-heading") comments();
       else if (linkedTarget && !window.location.hash) document.getElementById(linkedTarget)?.focus();
     });
@@ -21,6 +27,6 @@ export function DiscussionFocus({ linkedTarget }: { linkedTarget?: string }) {
     };
     document.addEventListener("click", repeat);
     return () => { cancelAnimationFrame(frame); window.removeEventListener("hashchange", comments); document.removeEventListener("click", repeat); };
-  }, [linkedTarget]);
+  }, [linkedTarget, canMoveFocus]);
   return null;
 }

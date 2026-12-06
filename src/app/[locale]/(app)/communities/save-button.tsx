@@ -8,6 +8,7 @@ import { savedReply } from "@/server/saved/policy";
 import { Button } from "@/ui/components/button";
 import { useToast } from "@/ui/components/toast";
 import { BookmarkIcon } from "@/ui/icons";
+import { markFocusRecovery } from "../focus-recovery";
 import styles from "./save-button.module.css";
 
 /**
@@ -44,7 +45,8 @@ export function SaveButton({ locale, communityId, postId, initial, describedBy }
       });
       if (pending.current !== controller) return;
       if ([401, 403, 404].includes(response.status)) {
-        setUnavailable(true); toast.notify(text.unavailable, "error"); router.refresh(); return;
+        // If the refresh turns the page into "no access", that state's heading takes focus.
+        setUnavailable(true); toast.notify(text.unavailable, "error"); markFocusRecovery(); router.refresh(); return;
       }
       if (!response.ok) { toast.notify(response.status === 429 ? text.rate : text.failed, "error"); return; }
       const result = savedReply(await response.json());

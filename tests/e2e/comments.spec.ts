@@ -2,7 +2,7 @@ import { expect, test, type APIRequestContext, type BrowserContext } from "@play
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { syntheticTokenFor } from "./synthetic-mail";
-import { pressWhenReady } from "./keyboard-ready";
+import { openBeforeHydration, pressWhenReady } from "./keyboard-ready";
 import { readManifest, databaseUrl, assertDatabaseIdentity } from "../../tools/database/targets";
 import { digest } from "../../src/server/identity/policy";
 import { commentText } from "../../src/i18n/comments";
@@ -391,5 +391,21 @@ for (const locale of ["en", "ar"] as const) {
     // The address already ends in #comments-heading: no hashchange, focus still moves.
     await link.focus(); await expect(link).toBeFocused(); await page.keyboard.press("Enter");
     await expect(heading).toBeFocused();
+  });
+
+  test(`${locale}: a ?comment= link focuses its comment, but not when the user moved focus before the page hydrated`, async ({ context, page }) => {
+    await signIn(context, "Early focus"); const id = await space(context), postId = await parent(context, id);
+    const saved = await post(context.request, `/api/communities/${id}/posts/${postId}/comments`, comment()); expect(saved.status()).toBe(201);
+    const commentId = (await saved.json() as { id: string }).id, address = `/${locale}/communities/${id}/posts/${postId}?comment=${commentId}`;
+    const ready = page.getByRole("button", { name: commentText[locale].publish, exact: true });
+    // Focus still on the page: the linked comment receives it.
+    await page.goto(address); await expect(ready).toBeEnabled();
+    await expect(page.locator(`#comment-${commentId}`)).toBeFocused();
+    // The user is already on a link before hydration: it keeps focus.
+    const hydrate = await openBeforeHydration(page, address);
+    const back = page.getByRole("link", { name: postText[locale].back, exact: true });
+    await back.focus();
+    await hydrate(ready);
+    await expect(back).toBeFocused();
   });
 }

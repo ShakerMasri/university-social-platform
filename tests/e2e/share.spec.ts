@@ -6,6 +6,7 @@ import { focusWhenReady, pressWhenReady } from "./keyboard-ready";
 import { readManifest, databaseUrl, assertDatabaseIdentity } from "../../tools/database/targets";
 import { shareText } from "../../src/i18n/share";
 import { uiText } from "../../src/i18n/ui";
+import { feedText } from "../../src/i18n/feed";
 
 // Stage 3 part (b), Share (plan C2 and the owner's rules of 2026-11-30):
 // the link is the canonical post URL with no query; "Share via…" receives
@@ -202,6 +203,32 @@ for (const locale of ["en", "ar"] as const) {
         await expect(button).toBeFocused();
         await expect(announced(page, text.copied)).toHaveCount(0);
       }
+    } finally { await context.close(); }
+  });
+
+  test(`${locale}: if the feed removes a card while its copy dialog is open, focus goes to the feed heading, not the page`, async ({ browser }) => {
+    const context = await newContext(browser);
+    try {
+      await signIn(context, "Sharer");
+      const open = await space(context, "PUBLIC"), shared = await publish(context, open, "Removed card title");
+      const page = await context.newPage();
+      await page.addInitScript(() => {
+        Object.defineProperty(Clipboard.prototype, "writeText", { configurable: true, value: () => Promise.reject(new DOMException("Refused", "NotAllowedError")) });
+      });
+      await page.goto(`/${locale}`);
+      await pressWhenReady(shareButton(page.locator(`#post-${shared}`), locale));
+      await expect(page.getByRole("menuitem", { name: text.copyLink, exact: true })).toBeFocused();
+      await page.keyboard.press("Enter");
+      const dialog = page.getByRole("dialog", { name: text.fallbackTitle, exact: true });
+      await expect(dialog.getByLabel(text.linkLabel, { exact: true })).toBeFocused();
+      // The tab is hidden: the feed clears its cards (and with them the dialog) until it is refreshed.
+      await page.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await expect(page.locator(`#post-${shared}`)).toHaveCount(0);
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByRole("heading", { level: 2, name: feedText[locale].results, exact: true })).toBeFocused();
     } finally { await context.close(); }
   });
 }

@@ -14,6 +14,12 @@ export type DialogProps = {
   children?: ReactNode;
   /** Action buttons; the primary action goes last. */
   footer?: ReactNode;
+  /**
+   * Where focus goes if the dialog is removed while open (its owner left the
+   * page, such as a list replacing the card it belongs to) and the element it
+   * would return to is gone too. Without it focus would fall to the page.
+   */
+  fallbackFocus?: () => HTMLElement | null;
 };
 
 /**
@@ -21,7 +27,7 @@ export type DialogProps = {
  * the page inert and closes on Escape. Focus returns to the element that was
  * focused when the dialog opened (usually its trigger).
  */
-export function Dialog({ open, onClose, title, description, closeLabel, children, footer }: DialogProps) {
+export function Dialog({ open, onClose, title, description, closeLabel, children, footer, fallbackFocus }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const returnFocusTo = useRef<HTMLElement | null>(null);
   // True once this opening's close has been reported, so onClose runs once
@@ -32,7 +38,19 @@ export function Dialog({ open, onClose, title, description, closeLabel, children
   const titleId = useId();
   const descriptionId = useId();
 
-  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
+  const fallbackFocusRef = useRef(fallbackFocus);
+  useEffect(() => { onCloseRef.current = onClose; fallbackFocusRef.current = fallbackFocus; }, [onClose, fallbackFocus]);
+
+  // Removed while open (not closed): the dialog took focus with it. Return it
+  // to the opener if it is still there, otherwise to the owner's fallback,
+  // but only if focus really fell to the page.
+  useEffect(() => () => {
+    if (closeReported.current) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    const opener = returnFocusTo.current;
+    (opener?.isConnected ? opener : fallbackFocusRef.current?.())?.focus();
+  }, []);
 
   useEffect(() => {
     const dialog = ref.current;

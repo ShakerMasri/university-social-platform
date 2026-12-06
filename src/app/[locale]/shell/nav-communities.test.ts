@@ -57,4 +57,12 @@ describe.each(["en", "ar"] as const)("%s navigation communities", locale => {
     expect(html).toContain(escaped(text.failed));
     expect(html).toContain(text.retry);
   });
+  it("keeps Try again in place and busy while it reloads, and announces only what Try again does", () => {
+    const status = (html: string) => html.match(/<p role="status"[^>]*>(.*?)<\/p>/)?.[1];
+    expect(status(render(locale, { status: "failed" }))).toBe("");
+    const pending = render(locale, { status: "failed", retry: "pending" });
+    expect(pending).toMatch(new RegExp(`<button[^>]*aria-disabled="true"[^>]*aria-busy="true"[^>]*>.*${text.retry}`));
+    expect(status(pending)).toBe(text.loading);
+    expect(status(render(locale, { status: "failed", retry: "failed" }))).toBe(escaped(text.failed));
+  });
 });

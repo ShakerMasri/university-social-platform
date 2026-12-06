@@ -456,6 +456,8 @@ for (const locale of ["en", "ar"] as const) {
       await pressWhenReady(request);
       await expect(status(page, text.requestedDone)).toHaveCount(1);
       await expectDeniedSummary(page, locale, name, description, "pending");
+      // The button became "Request pending": focus moved to the summary's heading, not to the page.
+      await expect(page.locator("[data-denied-summary]").getByRole("heading", { level: 2, name, exact: true })).toBeFocused();
       expect((await outsider.request.get(`/api/communities/${id}`)).status()).toBe(404);
       // A member leaves from the header: the page becomes "no access" and focus lands on its heading.
       expect((await post(member.request, `/api/communities/${id}/memberships`, { action: "join" })).status()).toBe(200);
@@ -492,6 +494,35 @@ for (const locale of ["en", "ar"] as const) {
     await expect(page.getByText(homeText[locale].uncertainHere, { exact: true })).toBeVisible();
     await expect(page.getByText(homeText[locale].uncertain, { exact: true })).toHaveCount(0);
   });
+
+  for (const visibility of ["PUBLIC", "PRIVATE"] as const) {
+    test(`${locale}: a ${visibility.toLowerCase()} community refusing a removed member's post says so once and keeps focus on the page`, async ({ context, browser }) => {
+      await signIn(context, "Refusing owner");
+      const name = `Refusal ${visibility} ${randomUUID().slice(0, 8)}`, id = await community(context, name, visibility);
+      const member = await browser.newContext({ baseURL: origin });
+      try {
+        const memberId = await signIn(member, "Removed author");
+        expect((await post(member.request, `/api/communities/${id}/memberships`, { action: "join" })).status()).toBe(200);
+        if (visibility === "PRIVATE") expect((await post(context.request, `/api/communities/${id}/memberships`, { action: "approve", userId: memberId })).status()).toBe(200);
+        const page = await member.newPage();
+        await page.goto(`/${locale}/communities/${id}`);
+        await pressWhenReady(page.getByRole("button", { name: homeText[locale].startPost, exact: true }));
+        await page.getByLabel(postText[locale].postTitle, { exact: true }).fill("Refused title");
+        await page.getByLabel(postText[locale].body, { exact: true }).fill("Refused body");
+        // Removed while writing: the posts API refuses the post.
+        expect((await post(context.request, `/api/communities/${id}/memberships`, { action: "remove", userId: memberId })).status()).toBe(200);
+        await pressWhenReady(page.getByRole("button", { name: postText[locale].publish, exact: true }));
+        // Announced once, by the shell's toast (its alert region), not also by the form's status line.
+        await expect(page.getByRole("alert").getByText(homeText[locale].noAccessHere, { exact: true })).toHaveCount(1);
+        await expect(page.getByRole("status").getByText(homeText[locale].noAccessHere, { exact: true })).toHaveCount(0);
+        await expect(page.getByRole("button", { name: postText[locale].publish, exact: true })).toHaveCount(0);
+        // A public community stays readable: focus is on its heading. A private one becomes "no access": focus is on that heading.
+        if (visibility === "PUBLIC") await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeFocused();
+        else await expect(denied(page, locale)).toBeFocused();
+        await expect(page.locator("body")).not.toBeFocused();
+      } finally { await member.close(); }
+    });
+  }
 }
 
 test("a community in both Your communities and Discover never repeats an element id", async ({ context, page }) => {
@@ -828,6 +859,28 @@ test("adversarial: stored HTML and script payloads remain inert when another use
 const myCommunities = (page: Page, locale: "en" | "ar") => page.getByRole("navigation", { name: newCountText[locale].myCommunities, exact: true });
 const yoursSection = (page: Page) => page.locator('section[aria-labelledby="yours-heading"]');
 const spokenCount = (locale: "en" | "ar", count: number) => `${newCountText[locale].separator}${newCountLabel(count, locale)}`;
+
+for (const locale of ["en", "ar"] as const) {
+  test(`${locale}: "My communities" Try again keeps focus while it reloads, announces a repeated failure, and lands on the list`, async ({ context, page }) => {
+    await signIn(context, "Retry reader");
+    const name = `Retry list ${randomUUID().slice(0, 6)}`; await community(context, name, "PUBLIC");
+    const text = newCountText[locale];
+    let calls = 0;
+    await page.route("**/api/communities/mine/new-counts**", route => (++calls <= 2 ? route.fulfill({ status: 503, contentType: "application/json", body: '{"ok":false}' }) : route.fallback()));
+    await page.setViewportSize({ width: 1360, height: 800 });
+    await page.goto(`/${locale}/communities`);
+    const nav = myCommunities(page, locale), retry = nav.getByRole("button", { name: text.retry, exact: true });
+    await expect(nav.getByText(text.failed, { exact: true })).toBeVisible();
+    // The second failure: the button stayed and kept focus, and the failure is announced.
+    await pressWhenReady(retry);
+    await expect(nav.getByRole("status")).toHaveText(text.failed);
+    await expect(retry).toBeFocused();
+    // Success: the list replaces the button, and focus moves to its first link.
+    await page.keyboard.press("Enter");
+    await expect(nav.getByRole("link", { name, exact: true })).toBeFocused();
+    expect(calls).toBe(3);
+  });
+}
 const visitRows = (userId: string, communityId: string) => fixture(async (client) =>
   Number((await client.query('SELECT count(*) FROM "CommunityVisit" WHERE "userId" = $1 AND "communityId" = $2', [userId, communityId])).rows[0].count));
 const newPost = async (context: BrowserContext, id: string, title = `Count منشور ${randomUUID().slice(0, 6)}`) =>

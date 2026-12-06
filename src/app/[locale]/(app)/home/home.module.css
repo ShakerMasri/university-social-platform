@@ -6,7 +6,7 @@
   align-items: start;
 }
 /* Keep in step with wideQuery in side-panel.tsx. */
-@media (min-width: 75rem) {
+@media (width >= 75rem) {
   .home { grid-template-columns: minmax(0, 1fr) 21.25rem; }
 }
 .feedColumn {
@@ -19,7 +19,7 @@
   gap: var(--space-4);
   min-inline-size: 0;
 }
-@media (max-width: 74.99rem) {
+@media (width < 75rem) {
   .sidePanel { display: none; }
 }
 

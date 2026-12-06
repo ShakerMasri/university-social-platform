@@ -11,7 +11,7 @@ import { shellText } from "../../src/i18n/shell";
 import { uiText } from "../../src/i18n/ui";
 import { communityText } from "../../src/i18n/communities";
 import { formatDate } from "../../src/ui/display-time";
-import { pressWhenReady } from "./keyboard-ready";
+import { openBeforeHydration, pressWhenReady } from "./keyboard-ready";
 
 // UI rebuild Stage 1, plan C1: unified search. Results render on the server
 // from the URL, so each case checks what a fresh render shows after access
@@ -342,6 +342,22 @@ for (const locale of locales) {
     await pressWhenReady(tabs.getByRole("link", { name: text.all, exact: true }));
     await expect(tabs.getByRole("link", { name: text.all, exact: true })).toHaveAttribute("aria-current", "page");
     await expect(postResults(page)).toHaveCount(2);
+  });
+
+  test(`${locale}: a tab link focused before the page hydrates keeps focus, and a later tab still moves it to the results`, async ({ context, page }) => {
+    await signIn(context); const community = await space(context.request, "PUBLIC"), marker = `early${randomUUID().slice(0, 8)}`, text = searchText[locale];
+    await post(context.request, community, `${marker} result`);
+    const hydrate = await openBeforeHydration(page, `/${locale}/search?q=${marker}`);
+    const postsTab = page.getByRole("navigation", { name: text.tabsLabel, exact: true }).getByRole("link", { name: text.posts, exact: true });
+    await postsTab.focus();
+    // Wait for the search page segment itself (it has its own loading boundary), not the shell.
+    await hydrate(resultsHeading(page, locale));
+    // Hydration leaves the user's place alone (it used to pull focus to the results heading).
+    await expect(postsTab).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(`${origin}/${locale}/search?tab=posts&q=${marker}`);
+    await expect(resultsHeading(page, locale)).toBeFocused();
+    await expect(postResults(page)).toHaveCount(1);
   });
 
   test(`${locale}: signed-out visitors are sent to sign in, and a sign-out mid-search shows nothing`, async ({ context, page, browser }) => {
