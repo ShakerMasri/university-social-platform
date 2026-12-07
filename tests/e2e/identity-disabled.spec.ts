@@ -66,7 +66,7 @@ test("ordinary startup leaves synthetic identity disabled", async ({ request, pa
   expect((await request.post(`/api/communities/${id}/posts/${id}/comments`, { data: {}, headers: { Origin: "http://127.0.0.1:3100" } })).status()).toBe(503);
   expect((await request.post(`/api/communities/${id}/posts`, { data: {}, headers: { Origin: "http://127.0.0.1:3100" } })).status()).toBe(503);
   await page.goto("/ar/communities");
-  // The rebuilt page shows its failure state (no search, create or list) instead of an alert.
-  await expect(page.getByRole("main").getByRole("heading", { name: communityText.ar.failed, exact: true })).toBeVisible();
+  // The rebuilt page shows its page-load failure state (no search, create or list) instead of an alert.
+  await expect(page.getByRole("main").getByRole("heading", { name: communityText.ar.listFailed, exact: true })).toBeVisible();
   await expect(page.getByRole("textbox")).toHaveCount(0);
 });
