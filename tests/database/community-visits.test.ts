@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient, type Prisma } from "../../src/generated/prisma/client";
 import { createLocalDatabase } from "../../src/server/database/client";
@@ -26,7 +27,7 @@ beforeAll(async () => {
   db = await createLocalDatabase(databaseUrl(manifest, name!, "runtime"));
   const url = databaseUrl(manifest, name!, "migration");
   await assertDatabaseIdentity(url, manifest, "migration");
-  migration = new Client({ connectionString: url }); await migration.connect();
+  migration = new Client(withSessionOptions({ connectionString: url })); await migration.connect();
 });
 afterAll(async () => { await db?.$disconnect(); await migration?.end(); });
 
@@ -84,7 +85,7 @@ async function bulkPosts(author: Actor, id: string, count: number) {
 describe("community visits and new post counts", () => {
   it("adds the visit table to populated history without changing existing records", async () => {
     const url = databaseUrl(manifest, upgrade!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
-    const client = new Client({ connectionString: url }); await client.connect();
+    const client = new Client(withSessionOptions({ connectionString: url })); await client.connect();
     try {
       const version = "20261129000000_m5_community_visits";
       for (const file of readdirSync("prisma/migrations").filter(file => /^\d/.test(file) && file < version).sort()) await client.query(readFileSync(`prisma/migrations/${file}/migration.sql`, "utf8"));
@@ -243,6 +244,20 @@ describe("community visits and new post counts", () => {
     expect((await counts(reader))[id]).toBe(1);
   });
 
+  // P3-11 (Stage 8): the owner joins when creating; that join time is on the
+  // database clock too, so an app clock ahead cannot hide the first posts.
+  it("counts a post made after creating the community even when the app server's clock runs ahead of the database's", async () => {
+    const owner = await user(), member = await user();
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 2000 });
+    let id: string;
+    try { id = await community(owner); } finally { vi.useRealTimers(); }
+    const [{ joinedAt, now }] = await migration.query<{ joinedAt: Date; now: Date }>('SELECT "createdAt" AS "joinedAt", clock_timestamp() AS now FROM "CommunityMembership" WHERE "communityId" = $1 AND "userId" = $2', [id, owner.id]).then(result => result.rows);
+    expect(joinedAt.getTime()).toBeLessThanOrEqual(now.getTime());
+    await membership(member, id, "join");
+    await post(member, id);
+    expect((await counts(owner))[id]).toBe(1);
+  });
+
   // Review P2-1: a backward clock step must never make posting sleep with the lock held.
   it("caps the post-time wait even when the post time is far ahead of the database clock", async () => {
     const started = performance.now();
@@ -259,7 +274,7 @@ describe("community visits and new post counts", () => {
     const owner = await user(), reader = await user(), id = await community(owner);
     await membership(reader, id, "join");
     // A reader holding the community's shared lock, like a posts list read.
-    const listRead = new Client({ connectionString: databaseUrl(manifest, name!, "migration") }); await listRead.connect();
+    const listRead = new Client(withSessionOptions({ connectionString: databaseUrl(manifest, name!, "migration") })); await listRead.connect();
     let pending: Promise<unknown> | undefined;
     try {
       await listRead.query("BEGIN");
@@ -386,7 +401,7 @@ describe("community visits and new post counts", () => {
 
     const url = databaseUrl(manifest, name!, "runtime"); await assertDatabaseIdentity(url, manifest, "runtime");
     const events: Prisma.QueryEvent[] = [];
-    const instrumented = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }), log: [{ emit: "event", level: "query" }] });
+    const instrumented = new PrismaClient({ adapter: new PrismaPg(withSessionOptions({ connectionString: url })), log: [{ emit: "event", level: "query" }] });
     instrumented.$on("query", event => events.push(event));
     try {
       events.length = 0;

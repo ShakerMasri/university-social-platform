@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomBytes, randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient, type Prisma } from "../../src/generated/prisma/client";
 import { createLocalDatabase } from "../../src/server/database/client";
@@ -21,7 +22,7 @@ let db: Awaited<ReturnType<typeof createLocalDatabase>>, migration: Client, sequ
 beforeAll(async () => {
   db = await createLocalDatabase(databaseUrl(manifest, name!, "runtime"));
   const url = databaseUrl(manifest, name!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
-  migration = new Client({ connectionString: url, connectionTimeoutMillis: 2000, statement_timeout: 3000, query_timeout: 4000 });
+  migration = new Client(withSessionOptions({ connectionString: url, connectionTimeoutMillis: 2000, statement_timeout: 3000, query_timeout: 4000 }));
   await migration.connect();
   if ((await migration.query<{ count: number }>('SELECT count(*)::int AS count FROM "User"')).rows[0].count !== 0) throw new Error("Feed target must be fresh; no clearing or adoption");
 });
@@ -43,7 +44,7 @@ async function join(owner: { token: string }, reader: { token: string; id: strin
   if (privateSpace) await changeMembership(db, owner.token, community, { action: "approve", userId: reader.id });
 }
 async function block(community: string) {
-  const client = new Client({ connectionString: databaseUrl(manifest, name!, "migration"), connectionTimeoutMillis: 2000, statement_timeout: 2000 });
+  const client = new Client(withSessionOptions({ connectionString: databaseUrl(manifest, name!, "migration"), connectionTimeoutMillis: 2000, statement_timeout: 2000 }));
   try {
     await client.connect();
     await client.query("BEGIN");
@@ -496,9 +497,9 @@ describe("M4-F02 For You on disposable PostgreSQL", () => {
     }
     const url = databaseUrl(manifest, name!, "runtime"); await assertDatabaseIdentity(url, manifest, "runtime");
     const events: Prisma.QueryEvent[] = [];
-    const instrumented = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }), log: [{ emit: "event", level: "query" }] });
+    const instrumented = new PrismaClient({ adapter: new PrismaPg(withSessionOptions({ connectionString: url })), log: [{ emit: "event", level: "query" }] });
     instrumented.$on("query", event => events.push(event));
-    const planner = new Client({ connectionString: url, connectionTimeoutMillis: 2000, statement_timeout: 3000, query_timeout: 4000 });
+    const planner = new Client(withSessionOptions({ connectionString: url, connectionTimeoutMillis: 2000, statement_timeout: 3000, query_timeout: 4000 }));
     try {
       await planner.connect();
       await listFeed(instrumented, reader.token, new URLSearchParams(), key);

@@ -93,7 +93,7 @@ export default async function Communities({ params, searchParams }: { params: Pr
       <section className={styles.section} aria-labelledby="discover-heading">
         <h2 id="discover-heading" className={styles.sectionHeading}>{text.discover}</h2>
         {!listing
-          ? <ErrorState title={text.failed} action={<ButtonLink href={`/${locale}/communities${after ? `?after=${after}` : ""}`} prefetch={false}>{uiText[locale].retry}</ButtonLink>} />
+          ? <ErrorState title={text.listFailed} description={text.loadFailedBody} action={<ButtonLink href={`/${locale}/communities${after ? `?after=${after}` : ""}`} prefetch={false}>{uiText[locale].retry}</ButtonLink>} />
           : listing.items.length === 0
             ? <EmptyState title={text.discoverEmpty} description={after ? undefined : text.discoverEmptyHint} />
             : <ul className={styles.list}>
@@ -124,7 +124,8 @@ function YourCommunities({ locale, loaded }: { locale: Locale; loaded: Loaded<{ 
       {loaded.status === "ok" && <AnnounceCommunityCounts counts={Object.fromEntries(items.map(item => [item.id, item.newCount]))} countedAt={countedAt} />}
       <h2 id="yours-heading" className={styles.sectionHeading}>{text.yours}</h2>
       {loaded.status !== "ok"
-        ? <ErrorState headingLevel={3} title={text.yoursFailed} />
+        ? <ErrorState headingLevel={3} title={text.yoursFailed} description={text.loadFailedBody}
+          action={<ButtonLink href={`/${locale}/communities`} prefetch={false}>{uiText[locale].retry}</ButtonLink>} />
         : items.length === 0
           ? <p className={styles.note}>{text.yoursEmpty}</p>
           : <>

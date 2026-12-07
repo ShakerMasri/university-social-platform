@@ -12,7 +12,8 @@ export function databaseTime(value: unknown): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0 || value > 8_640_000_000_000_000) throw new Error("Invalid time");
   return value;
 }
-export type CommunityInput = { name: string; description: string; visibility: "PUBLIC" | "PRIVATE" };
+/** requestId: the client's optional retry key for one draft (owner decision A3, Stage 8). */
+export type CommunityInput = { name: string; description: string; visibility: "PUBLIC" | "PRIVATE"; requestId?: string };
 export type MembershipAction = "join" | "leave" | "approve" | "remove";
 
 function text(value: unknown, maximum: number, required: boolean) {
@@ -28,11 +29,13 @@ function text(value: unknown, maximum: number, required: boolean) {
   return trimmed;
 }
 export function communityInput(value: Record<string, unknown>): CommunityInput {
-  if (Object.keys(value).some((key) => !["name", "description", "visibility"].includes(key)) ||
+  if (Object.keys(value).some((key) => !["requestId", "name", "description", "visibility"].includes(key)) ||
       (value.visibility !== "PUBLIC" && value.visibility !== "PRIVATE")) throw new Error("Invalid community input");
   const name = text(value.name, 80, true);
   if (/[\r\n\t]/u.test(name)) throw new Error("Invalid community name");
-  return { name, description: text(value.description, 1000, false), visibility: value.visibility };
+  const input: CommunityInput = { name, description: text(value.description, 1000, false), visibility: value.visibility };
+  if (value.requestId !== undefined) input.requestId = communityId(value.requestId);
+  return input;
 }
 export function communityId(value: unknown): string {
   if (typeof value !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) throw new Error("Invalid identifier");

@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, unlink
 import { createServer } from "node:net";
 import { dirname, resolve } from "node:path";
 import { Client } from "pg";
+import { sessionOptions, withSessionOptions } from "../../src/server/database/session-options.ts";
 import { localPreviewPort } from "../../src/server/identity/local-policy.ts";
 import { previewIsInactive, recoverStalePreview, stopPreview } from "../identity/preview-control.ts";
 import { composeEnvironment, validateComposeConfig } from "./compose.ts";
@@ -72,7 +73,8 @@ function sqlLiteral(value: string) {
 }
 
 function psql(m: LocalManifest, database: string, sql: string) {
-  return execute("docker", ["exec", "-i", m.container, "psql", "--no-psqlrc", "--username", bootstrapRole,
+  // The same session options as every other connection (UTC pin, PGOPTIONS kept).
+  return execute("docker", ["exec", "-i", "-e", `PGOPTIONS=${sessionOptions()}`, m.container, "psql", "--no-psqlrc", "--username", bootstrapRole,
     "--dbname", database, "--set", "ON_ERROR_STOP=1", "--tuples-only", "--no-align"], sql);
 }
 
@@ -179,7 +181,7 @@ async function migrate(m: LocalManifest, name: string) {
     GRANT INSERT ("keyDigest", "startedAt", hits) ON "IdentityRateLimit" TO ${identifier(m.runtimeRole)};
     GRANT UPDATE ("startedAt", hits) ON "IdentityRateLimit" TO ${identifier(m.runtimeRole)};
     GRANT SELECT ON "Community", "CommunityMembership" TO ${identifier(m.runtimeRole)};
-    GRANT INSERT (id, "ownerId", name, description, visibility, "createdAt") ON "Community" TO ${identifier(m.runtimeRole)};
+    GRANT INSERT (id, "ownerId", name, description, visibility, "createdAt", "submissionKey") ON "Community" TO ${identifier(m.runtimeRole)};
     GRANT INSERT ("communityId", "userId", status, "createdAt") ON "CommunityMembership" TO ${identifier(m.runtimeRole)};
     GRANT UPDATE (status) ON "CommunityMembership" TO ${identifier(m.runtimeRole)};
     GRANT DELETE ON "CommunityMembership" TO ${identifier(m.runtimeRole)};
@@ -299,7 +301,7 @@ async function setup(feedQaWindowsSnapshot?: string) {
 async function test(m: LocalManifest) {
   verifyResources(m);
   // Two complete-history databases and populated Unicode/M2/community/posts upgrade fixtures.
-  const records: DatabaseRecord[] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].map(() => ({
+  const records: DatabaseRecord[] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map(() => ({
     name: `usp_m1b_${m.owner}_test_${randomBytes(6).toString("hex")}`, kind: "test", ready: false,
   }));
   m.databases.push(...records);
@@ -311,7 +313,7 @@ async function test(m: LocalManifest) {
     }
     const result = spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", "--config", "vitest.database.config.mjs"], {
       env: { ...process.env, M1B_TEST_DATABASE: records[0].name, M1B_REPLAY_DATABASE: records[1].name,
-        M1B_UPGRADE_DATABASE: records[2].name, M2_UPGRADE_DATABASE: records[3].name, M3_UPGRADE_DATABASE: records[4].name, M3_POSTS_UPGRADE_DATABASE: records[5].name, M3_COMMENTS_UPGRADE_DATABASE: records[6].name, M3_VOTES_UPGRADE_DATABASE: records[7].name, M3_NOTIFICATIONS_UPGRADE_DATABASE: records[8].name, M4_ARCHIVE_DATABASE: records[9].name, M4_PEOPLE_UPGRADE_DATABASE: records[10].name, M4_MESSAGING_UPGRADE_DATABASE: records[11].name, M4_FEED_DATABASE: records[12].name, M5_VISITS_UPGRADE_DATABASE: records[13].name, M6_SAVED_UPGRADE_DATABASE: records[14].name },
+        M1B_UPGRADE_DATABASE: records[2].name, M2_UPGRADE_DATABASE: records[3].name, M3_UPGRADE_DATABASE: records[4].name, M3_POSTS_UPGRADE_DATABASE: records[5].name, M3_COMMENTS_UPGRADE_DATABASE: records[6].name, M3_VOTES_UPGRADE_DATABASE: records[7].name, M3_NOTIFICATIONS_UPGRADE_DATABASE: records[8].name, M4_ARCHIVE_DATABASE: records[9].name, M4_PEOPLE_UPGRADE_DATABASE: records[10].name, M4_MESSAGING_UPGRADE_DATABASE: records[11].name, M4_FEED_DATABASE: records[12].name, M5_VISITS_UPGRADE_DATABASE: records[13].name, M6_SAVED_UPGRADE_DATABASE: records[14].name, M7_COMMUNITY_KEY_UPGRADE_DATABASE: records[15].name },
       encoding: "utf8", windowsHide: true,
     });
     process.stdout.write(result.stdout ?? "");
@@ -320,7 +322,7 @@ async function test(m: LocalManifest) {
     // Reapply to the populated first DB, and prove its synthetic records survive.
     const url = databaseUrl(m, records[0].name, "runtime");
     await assertDatabaseIdentity(url, m, "runtime");
-    const client = new Client({ connectionString: url, connectionTimeoutMillis: 5000 });
+    const client = new Client(withSessionOptions({ connectionString: url, connectionTimeoutMillis: 5000 }));
     await client.connect();
     try {
       const before = await client.query('SELECT id, email, "emailKey" FROM "User" ORDER BY id');
@@ -768,7 +770,7 @@ async function guardCheck(m: LocalManifest) {
     await expectRejection();
     restore();
     await assertDatabaseIdentity(url, m, "runtime");
-    const runtime = new Client({ connectionString: url, connectionTimeoutMillis: 5000 });
+    const runtime = new Client(withSessionOptions({ connectionString: url, connectionTimeoutMillis: 5000 }));
     await runtime.connect();
     try {
       for (const sql of ["CREATE TABLE public.forbidden (id integer)", "UPDATE __m1b.guard SET owner = 'wrong'"]) {

@@ -1,9 +1,11 @@
 import { expect, test, type APIRequestContext, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options";
 import { syntheticTokenFor } from "./synthetic-mail";
 import { focusWhenReady, pressWhenReady } from "./keyboard-ready";
 import { readManifest, databaseUrl, assertDatabaseIdentity } from "../../tools/database/targets";
+import { identityText } from "../../src/i18n/identity";
 import { saveText, savedListText } from "../../src/i18n/saved";
 import { shellText } from "../../src/i18n/shell";
 import { uiText } from "../../src/i18n/ui";
@@ -20,7 +22,7 @@ async function fixture<T>(run: (client: Client) => Promise<T>) {
   const manifest = readManifest(), name = process.env.M2_BROWSER_DATABASE;
   if (!manifest.databases.some(record => record.name === name && record.kind === "test" && record.ready)) throw new Error("Owned disposable saved browser target required");
   const url = databaseUrl(manifest, name!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
-  const client = new Client({ connectionString: url });
+  const client = new Client(withSessionOptions({ connectionString: url }));
   try { await client.connect(); return await run(client); }
   catch { throw new Error("Synthetic saved fixture failed; credentials omitted"); }
   finally { await client.end(); }
@@ -99,15 +101,26 @@ for (const locale of ["en", "ar"] as const) {
       expect(await savedIds(page)).toEqual([third, second, first]);
       await expect(page.getByText(list.end, { exact: true })).toBeVisible();
       // Unsave keeps the card in place so it can be undone; Space works too.
+      // Stage 8 (a2) P3-10: reached with Tab from the card's Replies link (a
+      // plain link, usable before hydration), and every press is announced.
+      // The messages alternate, so the newest line proves each press.
       const button = saveButton(page, second, locale);
-      await focusWhenReady(button);
+      const newestAnnouncement = page.getByRole("status").filter({ has: page.getByText(text.saved, { exact: true }).or(page.getByText(text.removed, { exact: true })) }).locator("p").last();
+      await expect(button).toBeEnabled();
+      await page.locator(`#post-${second} [data-replies-count]`).focus();
+      await page.keyboard.press("Tab");
+      await expect(button).toBeFocused();
       await page.keyboard.press("Space");
       await expect(button).toHaveAttribute("aria-pressed", "false");
+      await expect(newestAnnouncement).toHaveText(text.removed);
       expect(await savedIds(page)).toEqual([third, second, first]);
       await page.keyboard.press("Space");
       await expect(button).toHaveAttribute("aria-pressed", "true");
+      await expect(newestAnnouncement).toHaveText(text.saved);
       await page.keyboard.press("Enter");
       await expect(button).toHaveAttribute("aria-pressed", "false");
+      await expect(newestAnnouncement).toHaveText(text.removed);
+      await expect(button).toBeFocused();
       await openSaved(page, locale);
       expect(await savedIds(page)).toEqual([third, first]);
     } finally { await context.close(); }
@@ -218,6 +231,8 @@ test("saves are private: another account sees none of them, on the page or throu
   } finally { await first.close(); await second.close(); }
 });
 
+// Stage 8 (a2) P3-10: the whole return, through the sign-in and verify pages,
+// lands on Saved with the account's own saves listed.
 test("signed out: Saved goes to sign-in and comes back to Saved", async ({ browser }) => {
   const context = await newContext(browser);
   try {
@@ -226,6 +241,29 @@ test("signed out: Saved goes to sign-in and comes back to Saved", async ({ brows
     await expect(page).toHaveURL(`${origin}/ar/signin?next=${encodeURIComponent("/ar/saved")}`);
     expect((await context.request.get("/api/saved")).status()).toBe(401);
     expect((await put(context.request, `/api/communities/${randomUUID()}/posts/${randomUUID()}/save`, { saved: true })).status()).toBe(401);
+
+    // An existing account with one save, signed out again.
+    const address = await signIn(context, "Returning saver").then(userId => fixture(async client =>
+      (await client.query<{ email: string }>('SELECT email FROM "User" WHERE id=$1', [userId])).rows[0].email));
+    const open = await space(context, "PUBLIC"), postId = await publish(context, open, "Saved before sign-out");
+    expect((await saveApi(context, open, postId, true)).status()).toBe(200);
+    expect((await post(context.request, "/api/identity/logout", {})).status()).toBe(200);
+    // Sign-in allows one new link per address per minute: move the first one back.
+    await fixture(client => client.query(
+      'UPDATE "EmailOwnershipChallenge" SET "createdAt"="createdAt"-interval \'2 minutes\', "expiresAt"="expiresAt"-interval \'2 minutes\' WHERE "emailKey"=$1', [address]));
+
+    await page.goto("/ar/saved");
+    await expect(page).toHaveURL(`${origin}/ar/signin?next=${encodeURIComponent("/ar/saved")}`);
+    const field = page.getByLabel(identityText.ar.email, { exact: true });
+    await expect(field).toBeEnabled(); await field.fill(address);
+    await page.getByRole("button", { name: identityText.ar.request, exact: true }).click();
+    await expect(page.getByText(identityText.ar.requested, { exact: true })).toBeVisible();
+    await page.goto(`/ar/verify#${await syntheticTokenFor(address)}`);
+    await pressWhenReady(page.getByRole("button", { name: identityText.ar.confirm, exact: true }));
+    await expect(page).toHaveURL(`${origin}/ar/saved`);
+    await expect(page.getByRole("heading", { level: 1, name: savedListText.ar.title })).toBeVisible();
+    await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+    expect(await savedIds(page)).toEqual([postId]);
   } finally { await context.close(); }
 });
 

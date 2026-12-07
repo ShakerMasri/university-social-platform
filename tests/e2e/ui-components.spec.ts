@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { pressWhenReady } from "./keyboard-ready";
 import { componentPreviewText } from "../../src/i18n/component-preview";
 import { uiText } from "../../src/i18n/ui";
 import { voteText } from "../../src/i18n/votes";
@@ -140,8 +141,8 @@ for (const locale of locales) {
 
       // Menu button: Enter opens on the first item, arrows move, Escape returns focus.
       const trigger = section.getByRole("button", { name: ui.moreActions });
-      await trigger.focus();
-      await page.keyboard.press("Enter");
+      // The menu trigger is disabled until hydration (ui/components/menu.tsx).
+      await pressWhenReady(trigger);
       await expect(trigger).toHaveAttribute("aria-expanded", "true");
       const menu = section.getByRole("menu", { name: ui.moreActions });
       await expect(menu.getByRole("menuitem", { name: text.menuOpenPost })).toBeFocused();

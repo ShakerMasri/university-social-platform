@@ -106,7 +106,7 @@ export default async function CommunityPage({ params, searchParams }: { params: 
     return (
       <div className={styles.page}>
         <h1 className={styles.heading}>{text.title}</h1>
-        <ErrorState title={text.failed} action={<a href={`/${locale}/communities/${id}`}>{uiText[locale].retry}</a>} />
+        <ErrorState title={text.communityFailed} description={text.loadFailedBody} action={<a href={`/${locale}/communities/${id}`}>{uiText[locale].retry}</a>} />
       </div>
     );
   }

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID, randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options";
 import { Prisma } from "../../src/generated/prisma/client";
 import { createLocalDatabase } from "../../src/server/database/client";
 import { requestSignIn, confirmSignIn, updateOwnProfile, logout } from "../../src/server/identity/service";
@@ -20,7 +21,7 @@ const key = randomBytes(32).toString("hex"), options = { domains: ["university.t
 beforeAll(async () => {
   db = await createLocalDatabase(databaseUrl(manifest, name!, "runtime"));
   const url = databaseUrl(manifest, name!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
-  migration = new Client({ connectionString: url }); await migration.connect();
+  migration = new Client(withSessionOptions({ connectionString: url })); await migration.connect();
 });
 
 afterAll(async () => { await db?.$disconnect(); await migration?.end(); });
@@ -51,7 +52,7 @@ async function waiting(expected: number) {
   throw new Error("Expected archive lock contention");
 }
 async function locker(id: string) {
-  const client = new Client({ connectionString: databaseUrl(manifest, name!, "migration") }); await client.connect();
+  const client = new Client(withSessionOptions({ connectionString: databaseUrl(manifest, name!, "migration") })); await client.connect();
   await client.query("BEGIN"); await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text,0))", [id]); return client;
 }
 

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options";
 import { createLocalDatabase } from "../../src/server/database/client";
 import { digest, newToken } from "../../src/server/identity/policy";
 import { blockConversation, contactPerson, countUnreadConversations, decideConversation, listConversations, markConversationRead, readMessages, sendMessage } from "../../src/server/messaging/service";
@@ -14,7 +15,7 @@ let db: Awaited<ReturnType<typeof createLocalDatabase>>, migration: Client;
 beforeAll(async () => {
   db = await createLocalDatabase(databaseUrl(manifest, name!, "runtime"));
   const url = databaseUrl(manifest, name!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
-  migration = new Client({ connectionString: url }); await migration.connect();
+  migration = new Client(withSessionOptions({ connectionString: url })); await migration.connect();
 });
 afterAll(async () => { await db?.$disconnect(); await migration?.end(); });
 async function actor(profile = true) {
@@ -40,7 +41,7 @@ async function secondSession(user: { id: string; token: string }) {
   return token;
 }
 async function pairBlocker(a: string, b: string) {
-  const client = new Client({ connectionString: databaseUrl(manifest, name!, "migration") }); await client.connect();
+  const client = new Client(withSessionOptions({ connectionString: databaseUrl(manifest, name!, "migration") })); await client.connect();
   await client.query("BEGIN"); const p = messagePair(a, b);
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text,0))", [`direct-pair:${p.firstId}:${p.secondId}`]);
   return client;
@@ -279,7 +280,7 @@ describe("M4 local direct messaging on PostgreSQL", () => {
   });
   it("denies a target losing verification during an actual account-lock wait", async () => {
     const a = await actor(), b = await actor();
-    const lock = new Client({ connectionString: databaseUrl(manifest, name!, "migration") }); await lock.connect();
+    const lock = new Client(withSessionOptions({ connectionString: databaseUrl(manifest, name!, "migration") })); await lock.connect();
     await lock.query("BEGIN"); await lock.query('SELECT id FROM "User" WHERE id=$1 FOR UPDATE', [b.id]);
     const attempt = settled(contactPerson(db, a.token, b.directoryId, input()));
     try {
@@ -311,7 +312,7 @@ describe("M4 local direct messaging on PostgreSQL", () => {
   });
   it("adds messaging to populated pre-messaging history without changing profiles or community attribution", async () => {
     const url = databaseUrl(manifest, upgrade!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
-    const client = new Client({ connectionString: url }); await client.connect();
+    const client = new Client(withSessionOptions({ connectionString: url })); await client.connect();
     try {
       const version = "20261107000000_m4_messaging";
       for (const file of readdirSync("prisma/migrations").filter(file => /^\d/.test(file) && file < version).sort()) await client.query(readFileSync(`prisma/migrations/${file}/migration.sql`, "utf8"));

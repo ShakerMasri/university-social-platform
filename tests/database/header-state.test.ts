@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../../src/generated/prisma/client";
 import { createLocalDatabase } from "../../src/server/database/client";
@@ -13,14 +14,14 @@ const manifest = readManifest(), name = process.env.M1B_TEST_DATABASE;
 if (!manifest.databases.some(row => row.name === name && row.kind === "test" && row.ready)) throw new Error("Owned disposable header target required");
 // A client that reports every SQL statement it sends, to count the header's work.
 const loggingClient = (connectionString: string) =>
-  new PrismaClient({ adapter: new PrismaPg({ connectionString, max: 2 }), log: [{ emit: "event" as const, level: "query" as const }] });
+  new PrismaClient({ adapter: new PrismaPg(withSessionOptions({ connectionString, max: 2 })), log: [{ emit: "event" as const, level: "query" as const }] });
 let db: Awaited<ReturnType<typeof createLocalDatabase>>, logged: ReturnType<typeof loggingClient>, migration: Client;
 const statements: string[] = [];
 beforeAll(async () => {
   const runtime = databaseUrl(manifest, name!, "runtime"), url = databaseUrl(manifest, name!, "migration");
   db = await createLocalDatabase(runtime);
   await assertDatabaseIdentity(url, manifest, "migration");
-  migration = new Client({ connectionString: url }); await migration.connect();
+  migration = new Client(withSessionOptions({ connectionString: url })); await migration.connect();
   logged = loggingClient(runtime);
   logged.$on("query", event => { statements.push(event.query); });
 });
@@ -68,7 +69,7 @@ describe("header state in one transaction (Stage 5 checkpoint (b))", () => {
     await migration.query('INSERT INTO "Community" (id,"ownerId",name,description,visibility) VALUES ($1,$2,\'Slow header\',\'\',\'PUBLIC\')', [community, sender.id]);
     await migration.query('INSERT INTO "CommunityMembership" ("communityId","userId",status) VALUES ($1,$2,\'MEMBER\')', [community, reader.id]);
     // Hold the community lock the notification count waits for, past its 4-second limit.
-    const blocker = new Client({ connectionString: databaseUrl(manifest, name!, "migration") }); await blocker.connect();
+    const blocker = new Client(withSessionOptions({ connectionString: databaseUrl(manifest, name!, "migration") })); await blocker.connect();
     await blocker.query("BEGIN"); await blocker.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [community]);
     try {
       const started = Date.now();

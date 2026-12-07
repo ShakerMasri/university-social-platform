@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options";
 import { createLocalDatabase } from "../../src/server/database/client";
 import { newToken, digest } from "../../src/server/identity/policy";
 import { validInput } from "../../src/server/communities/http";
@@ -35,7 +36,7 @@ describe.skipIf(!enabled)("M5-03B paired holdout validation on fresh PostgreSQL"
     if (!manifest) throw new Error("Focused runner required");
     db = await createLocalDatabase(databaseUrl(manifest, name!, "runtime"));
     const url = databaseUrl(manifest, name!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
-    migration = new Client({ connectionString: url }); await migration.connect();
+    migration = new Client(withSessionOptions({ connectionString: url })); await migration.connect();
     if ((await migration.query<{ count: number }>('SELECT count(*)::int AS count FROM "User"')).rows[0].count !== 0) throw new Error("Holdout target must be empty; no clearing or adoption");
   });
   afterAll(async () => { await db?.$disconnect(); await migration?.end(); });

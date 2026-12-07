@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options";
 import { createLocalDatabase } from "../../src/server/database/client";
 import { normalizeEmail } from "../../src/server/database/validation";
 import { confirmSignIn, requestSignIn, updateOwnProfile } from "../../src/server/identity/service";
@@ -27,7 +28,7 @@ beforeAll(async () => {
   db = await createLocalDatabase(databaseUrl(manifest, name!, "runtime"));
   const url = databaseUrl(manifest, name!, "migration");
   await assertDatabaseIdentity(url, manifest, "migration");
-  migration = new Client({ connectionString: url }); await migration.connect();
+  migration = new Client(withSessionOptions({ connectionString: url })); await migration.connect();
 });
 afterAll(async () => { await db?.$disconnect(); await migration?.end(); });
 
@@ -61,7 +62,7 @@ const resetBudget = (actor: Actor) => migration.query('DELETE FROM "IdentityRate
 describe("saved posts", () => {
   it("adds the saved-post table to populated history without changing existing records", async () => {
     const url = databaseUrl(manifest, upgrade!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
-    const client = new Client({ connectionString: url }); await client.connect();
+    const client = new Client(withSessionOptions({ connectionString: url })); await client.connect();
     try {
       const version = "20261201000000_m6_saved_posts";
       for (const file of readdirSync("prisma/migrations").filter(file => /^\d/.test(file) && file < version).sort()) await client.query(readFileSync(`prisma/migrations/${file}/migration.sql`, "utf8"));
@@ -83,7 +84,7 @@ describe("saved posts", () => {
     await save(owner, id, postId);
     // Existing ids, so only the missing UPDATE privilege can refuse these.
     const other = await user(), otherPost = await post(owner, id);
-    const runtime = new Client({ connectionString: databaseUrl(manifest, name!, "runtime") }); await runtime.connect();
+    const runtime = new Client(withSessionOptions({ connectionString: databaseUrl(manifest, name!, "runtime") })); await runtime.connect();
     try {
       for (const [sql, value] of [['UPDATE "SavedPost" SET "userId" = $1', other.id], ['UPDATE "SavedPost" SET "postId" = $1', otherPost]]) {
         await expect(runtime.query(sql, [value])).rejects.toMatchObject({ code: "42501" });

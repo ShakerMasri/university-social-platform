@@ -101,6 +101,8 @@ model Community {
   description String @db.VarChar(1000)
   visibility  CommunityVisibility
   createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  // Retry key of the create request (Stage 8, A3): digest of owner and client key, never exposed.
+  submissionKey String? @unique @db.VarChar(64)
   owner       User @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   memberships CommunityMembership[]
   posts       Post[]

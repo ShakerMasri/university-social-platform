@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options";
 import { createLocalDatabase } from "../../src/server/database/client";
 import { createUser, findUserByEmail, saveProfile } from "../../src/server/database/accounts";
 import { createEmailChallenge, consumeEmailChallenge, consumeEmailChallengeInTransaction } from "../../src/server/database/challenges";
@@ -29,7 +30,7 @@ beforeAll(async () => {
   replay = await createLocalDatabase(urls[1]);
   const url = databaseUrl(manifest, selected[0]!, "migration");
   await assertDatabaseIdentity(url, manifest, "migration");
-  migration = new Client({ connectionString: url, connectionTimeoutMillis: 5000 });
+  migration = new Client(withSessionOptions({ connectionString: url, connectionTimeoutMillis: 5000 }));
   await migration.connect();
 });
 afterAll(async () => {
@@ -71,7 +72,7 @@ describe("reviewed migration history on real disposable PostgreSQL", () => {
   it("refuses changed historical keys atomically and preserves valid populated data during the forward upgrade", async () => {
     const url = databaseUrl(manifest, upgradeName!, "migration");
     await assertDatabaseIdentity(url, manifest, "migration");
-    const upgrade = new Client({ connectionString: url, connectionTimeoutMillis: 5000 });
+    const upgrade = new Client(withSessionOptions({ connectionString: url, connectionTimeoutMillis: 5000 }));
     await upgrade.connect();
     const ordinaryId = randomUUID();
     const legacyId = randomUUID();
@@ -208,7 +209,7 @@ describe("reviewed migration history on real disposable PostgreSQL", () => {
   });
 
   it("limits the runtime role and protects the project marker", async () => {
-    const client = new Client({ connectionString: urls[0], connectionTimeoutMillis: 5000 });
+    const client = new Client(withSessionOptions({ connectionString: urls[0], connectionTimeoutMillis: 5000 }));
     await client.connect();
     try {
       for (const sql of ['CREATE TABLE public.forbidden (id integer)', 'CREATE SCHEMA forbidden',
@@ -263,7 +264,7 @@ describe("synthetic single-use challenge transitions", () => {
     const { user, challenge, input } = await pending();
     const expiresAt = new Date(Date.now() + 2000);
     await migration.query('UPDATE "EmailOwnershipChallenge" SET "expiresAt" = $1 WHERE id = $2', [expiresAt, challenge.id]);
-    const locker = new Client({ connectionString: urls[0], connectionTimeoutMillis: 5000 });
+    const locker = new Client(withSessionOptions({ connectionString: urls[0], connectionTimeoutMillis: 5000 }));
     await locker.connect();
     let attempt: ReturnType<typeof consumeEmailChallenge> | undefined;
     try {

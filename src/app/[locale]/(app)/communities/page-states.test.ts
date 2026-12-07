@@ -54,10 +54,12 @@ describe.each(["en", "ar"] as const)("%s community page states", locale => {
   const community = async (searchParams: Record<string, string> = {}) =>
     renderToStaticMarkup(await CommunityPage({ params: Promise.resolve({ locale, id }), searchParams: Promise.resolve(searchParams) }));
 
-  it("Communities: a failed Discover read shows the localized error with a retry link, and no search or create", async () => {
+  it("Communities: a failed Discover read shows the localized page-load error with a retry link, and no search or create", async () => {
     mocks.discover.mockRejectedValue(new Error("synthetic database failure"));
     const page = await communities();
-    expect(page).toContain(html(text.failed));
+    expect(page).toContain(html(text.listFailed));
+    expect(page).toContain(html(text.loadFailedBody));
+    expect(page).not.toContain(html(text.failed));
     expect(page).toMatch(link(`/${locale}/communities`, ui.retry));
     expect(page).not.toContain(`href="/${locale}/communities/new"`);
     expect(page).not.toContain('role="search"');
@@ -73,14 +75,19 @@ describe.each(["en", "ar"] as const)("%s community page states", locale => {
     mocks.yours.mockRejectedValue(new Error("synthetic database failure"));
     const page = await communities();
     expect(page).toContain(html(text.yoursFailed));
+    expect(page).toContain(html(text.loadFailedBody));
+    expect(page).toMatch(link(`/${locale}/communities`, ui.retry));
     expect(page).toContain(html(text.discoverEmpty));
     expect(page).not.toContain(html(text.failed));
+    expect(page).not.toContain(html(text.listFailed));
   });
 
-  it("Community: an unexpected failure shows the localized error with a retry link, and is reported", async () => {
+  it("Community: an unexpected failure shows the localized page-load error with a retry link, and is reported", async () => {
     mocks.read.mockRejectedValue(new Error("synthetic database failure"));
     const page = await community();
-    expect(page).toContain(html(text.failed));
+    expect(page).toContain(html(text.communityFailed));
+    expect(page).toContain(html(text.loadFailedBody));
+    expect(page).not.toContain(html(text.failed));
     expect(page).toMatch(link(`/${locale}/communities/${id}`, ui.retry));
     expect(mocks.report).toHaveBeenCalledWith("community.page.failed");
   });
@@ -89,7 +96,7 @@ describe.each(["en", "ar"] as const)("%s community page states", locale => {
     mocks.read.mockResolvedValue({ id, name: secret, description: secret, visibility: "PUBLIC", isOwner: false, membership: "MEMBER" });
     mocks.posts.mockRejectedValue(new Error("synthetic database failure"));
     const page = await community();
-    expect(page).toContain(html(text.failed));
+    expect(page).toContain(html(text.communityFailed));
     expect(page).not.toContain(secret);
   });
 
@@ -120,6 +127,7 @@ describe.each(["en", "ar"] as const)("%s community page states", locale => {
     mocks.viewer = { state: "unavailable" };
     const page = renderToStaticMarkup(await NewCommunity({ params: Promise.resolve({ locale }) }));
     expect(page).toContain(html(shellText[locale].sessionUnavailable));
+    expect(page).toMatch(link(`/${locale}/communities/new`, ui.retry));
     expect(page).not.toContain('id="community-name"');
   });
 });

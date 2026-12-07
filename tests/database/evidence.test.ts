@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options";
 import { createLocalDatabase } from "../../src/server/database/client";
 import { digest, newToken } from "../../src/server/identity/policy";
 import { logout } from "../../src/server/identity/service";
@@ -20,7 +21,7 @@ let db: Awaited<ReturnType<typeof createLocalDatabase>>, migration: Client;
 beforeAll(async () => {
   db = await createLocalDatabase(databaseUrl(manifest, name!, "runtime"));
   const url = databaseUrl(manifest, name!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
-  migration = new Client({ connectionString: url }); await migration.connect();
+  migration = new Client(withSessionOptions({ connectionString: url })); await migration.connect();
 });
 afterAll(async () => { await db?.$disconnect(); await migration?.end(); });
 async function actor(profile = true) {
@@ -140,7 +141,7 @@ describe("M5-01 evidence on disposable PostgreSQL", () => {
     const owner = await actor(), reader = await actor(false), community = await space(owner);
     await approve(owner, reader, community.id); await post(owner, community.id, "Revocation queue evidence");
     const { evidence } = await retrieve(reader, "Revocation queue", community.id);
-    const lock = new Client({ connectionString: databaseUrl(manifest, name!, "migration") }); await lock.connect();
+    const lock = new Client(withSessionOptions({ connectionString: databaseUrl(manifest, name!, "migration") })); await lock.connect();
     await lock.query("BEGIN"); await lock.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text,0))", [community.id]);
     let removal: Promise<unknown> | undefined, check: Promise<unknown> | undefined;
     try {

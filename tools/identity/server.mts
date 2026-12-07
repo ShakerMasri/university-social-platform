@@ -8,8 +8,7 @@ import { keyedDigest, peerAddress } from "../../src/server/identity/policy.ts";
 import { previewConfirmation } from "./preview-confirmation.ts";
 import { normalizeEmail } from "../../src/server/database/validation.ts";
 import type { LocalIdentity } from "../../src/server/identity/local.ts";
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "../../src/generated/prisma/client.ts";
+import { assertSessionTimeZone, createRuntimeDatabase } from "../../src/server/database/runtime-client.ts";
 
 // Synthetic test harness only; not the selected hosted architecture. The socket
 // peer is authoritative here, and client-supplied forwarding headers are stripped.
@@ -21,7 +20,10 @@ const context: LocalIdentity = { origin: `http://${mode === "preview" ? "localho
   peerKey: randomBytes(32).toString("hex"),
   // Stable within this owned DB's credential lifetime: restarts cannot reset IP limits.
   rateKey: keyedDigest(manifest.runtimePassword, "usp-m2-local-rate-limits"), mailbox: new Map(),
-  database: new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl(manifest, name!, "runtime"), connectionTimeoutMillis: 5000, max: 4 }), log: [] }) };
+  database: createRuntimeDatabase(databaseUrl(manifest, name!, "runtime")) };
+// Fail closed before serving: every app session must run in UTC (owner decision A4).
+try { await assertSessionTimeZone(context.database); }
+catch (error) { await context.database.$disconnect().catch(() => undefined); throw error; }
 (globalThis as typeof globalThis & { __uspLocalIdentity?: LocalIdentity }).__uspLocalIdentity = context;
 function allowedPeer(request: import("node:http").IncomingMessage) {
   const ip = peerAddress(request.socket.remoteAddress ?? "");

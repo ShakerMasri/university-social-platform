@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID, randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options";
 import { createLocalDatabase } from "../../src/server/database/client";
 import { requestSignIn, confirmSignIn, updateOwnProfile } from "../../src/server/identity/service";
 import { digest, newToken } from "../../src/server/identity/policy";
@@ -21,7 +22,7 @@ const options = { domains: ["university.test"], rateKey: randomBytes(32).toStrin
 beforeAll(async () => {
   db = await createLocalDatabase(databaseUrl(manifest, name!, "runtime"));
   const url = databaseUrl(manifest, name!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
-  migration = new Client({ connectionString: url }); await migration.connect();
+  migration = new Client(withSessionOptions({ connectionString: url })); await migration.connect();
 });
 afterAll(async () => { await db?.$disconnect(); await migration?.end(); });
 async function actor(profile = true) {
@@ -45,7 +46,7 @@ async function setup(visibility = "PUBLIC", profile = true) {
 }
 async function locker(id: string) {
   const url = databaseUrl(manifest, name!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
-  const client = new Client({ connectionString: url }); await client.connect(); await client.query("BEGIN");
+  const client = new Client(withSessionOptions({ connectionString: url })); await client.connect(); await client.query("BEGIN");
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text,0))", [id]); return client;
 }
 async function waiting(expected: number) {
@@ -228,7 +229,7 @@ describe("reply threads and atomic notification delivery", () => {
   it("limits runtime writes to preference values and notification read state", async () => {
     const { member, space, owner } = await setup();
     await savePreferences(db, member.token, { announcements: false, replies: false });
-    const runtime = new Client({ connectionString: databaseUrl(manifest, name!, "runtime") }); await runtime.connect();
+    const runtime = new Client(withSessionOptions({ connectionString: databaseUrl(manifest, name!, "runtime") })); await runtime.connect();
     try {
       for (const sql of ['DELETE FROM "Notification"', 'DELETE FROM "NotificationPreference"', 'UPDATE "Notification" SET "recipientId"=gen_random_uuid()', 'UPDATE "NotificationPreference" SET "userId"=gen_random_uuid()']) await expect(runtime.query(sql)).rejects.toMatchObject({ code: "42501" });
     } finally { await runtime.end(); }
@@ -239,7 +240,7 @@ describe("reply threads and atomic notification delivery", () => {
   });
   it("upgrades populated voting data without changing existing identities, memberships, content or votes", async () => {
     const url = databaseUrl(manifest, upgrade!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
-    const client = new Client({ connectionString: url }); await client.connect();
+    const client = new Client(withSessionOptions({ connectionString: url })); await client.connect();
     try {
       for (const file of readdirSync("prisma/migrations").filter(file => file < "20261028000000_m3_replies_notifications" && /^\d/.test(file)).sort()) await client.query(readFileSync(`prisma/migrations/${file}/migration.sql`, "utf8"));
       const user = randomUUID(), community = randomUUID(), post = randomUUID(), comment = randomUUID();

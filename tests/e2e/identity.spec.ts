@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { connect } from "node:net";
 import { readFileSync } from "node:fs";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options";
 import { homeText } from "../../src/i18n/home";
 import { identityText } from "../../src/i18n/identity";
 import { shellText } from "../../src/i18n/shell";
@@ -10,6 +11,7 @@ import { dictionaries } from "../../src/i18n/dictionaries";
 import { databaseUrl, assertDatabaseIdentity, readManifest } from "../../tools/database/targets";
 import { digest, keyedDigest, newToken, pendingCookie, sessionCookie } from "../../src/server/identity/policy";
 import { openProfileFromShell } from "./shell-navigation";
+import { pressWhenReady } from "./keyboard-ready";
 
 // These flows carry synthetic bearer credentials. Do not persist network traces,
 // videos, screenshots or assertion output containing URLs/cookies/tokens.
@@ -56,7 +58,7 @@ async function fixtureSQL(sql: string, parameters: unknown[] = []) {
   if (!manifest.databases.some((d) => d.name === name && d.kind === "test" && d.ready)) throw new Error("Disposable browser fixture required");
   const url = databaseUrl(manifest, name!, "migration");
   await assertDatabaseIdentity(url, manifest, "migration");
-  const client = new Client({ connectionString: url });
+  const client = new Client(withSessionOptions({ connectionString: url }));
   try { await client.connect(); return (await client.query(sql, parameters)).rows; }
   catch { throw new Error("Owned synthetic fixture operation failed; diagnostics omitted"); }
   finally { await client.end(); }
@@ -128,7 +130,7 @@ for (const from of ["en", "ar"] as const) {
       const storage = [...Object.values(localStorage), ...Object.values(sessionStorage), JSON.stringify(history.state), document.documentElement.outerHTML];
       return storage.some((value) => value?.includes(credential));
     }, token)).toBe(false);
-    await page.getByRole("button", { name: identityText[to].confirm }).focus(); await page.keyboard.press("Enter");
+    await pressWhenReady(page.getByRole("button", { name: identityText[to].confirm }));
     // A first sign-in continues to the welcome step, in the new language.
     await expect(page).toHaveURL(new RegExp(`/${to}/profile\\?welcome=1$`));
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(identityText[to].welcomeTitle);
@@ -241,7 +243,7 @@ for (const locale of ["en", "ar"] as const) {
     const token = await tokenFor(email);
     await openLink(page, locale, token);
     expect((await context.request.get("/api/identity/profile")).status()).toBe(401); // GET/scanner has not signed in.
-    await page.getByRole("button", { name: text.confirm }).focus(); await page.keyboard.press("Enter");
+    await pressWhenReady(page.getByRole("button", { name: text.confirm }));
     await expect(page).toHaveURL(new RegExp(`/${locale}/profile\\?welcome=1$`));
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(text.welcomeTitle);
     const name = locale === "ar" ? "أحمد Ali 😀" : "Alice أحمد 😀", long = "😀".repeat(60);
@@ -255,7 +257,8 @@ for (const locale of ["en", "ar"] as const) {
     await expect(page).toHaveURL(new RegExp(`/${locale}/profile$`));
     await expect(page.getByLabel(text.name, { exact: true })).toHaveValue(long);
     await page.getByLabel(text.name, { exact: true }).fill(name); await page.getByRole("button", { name: text.save }).click();
-    await expect(page.locator("#identity-feedback")).toHaveText(text.saved);
+    // P3-5: the line is empty until this first message, and focus still lands on it.
+    await expect(page.locator("#identity-feedback")).toHaveText(text.saved); await expect(page.locator("#identity-feedback")).toBeFocused();
     await fits(page);
     await page.reload(); await expect(page.getByLabel(text.name, { exact: true })).toHaveValue(name);
     const cookie = (await context.cookies()).find((item) => item.name === sessionCookie)!;

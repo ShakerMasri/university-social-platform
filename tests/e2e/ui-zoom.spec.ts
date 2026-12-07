@@ -2,7 +2,9 @@ import { chromium, expect, test, type BrowserContext, type Page, type Worker } f
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options";
 import { syntheticTokenFor } from "./synthetic-mail";
+import { pressWhenReady } from "./keyboard-ready";
 import { readManifest, databaseUrl, assertDatabaseIdentity } from "../../tools/database/targets";
 import { communityText } from "../../src/i18n/communities";
 import { identityText } from "../../src/i18n/identity";
@@ -14,7 +16,7 @@ async function messagingPeer() {
   const manifest = readManifest(), name = process.env.M2_BROWSER_DATABASE;
   if (!manifest.databases.some(record => record.name === name && record.kind === "test" && record.ready)) throw new Error("Owned disposable zoom messaging target required");
   const url = databaseUrl(manifest, name!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
-  const client = new Client({ connectionString: url }), id = randomUUID(), directoryId = randomUUID(), email = `${id}@university.test`;
+  const client = new Client(withSessionOptions({ connectionString: url })), id = randomUUID(), directoryId = randomUUID(), email = `${id}@university.test`;
   try {
     await client.connect();
     await client.query('INSERT INTO "User" (id,email,"emailKey","emailVerifiedAt","updatedAt") VALUES ($1,$2,$2,now(),now())', [id, email]);
@@ -32,7 +34,7 @@ test.beforeEach(async () => {
   if (!manifest.databases.some(record => record.name === name && record.kind === "test" && record.ready)) throw new Error("Owned disposable zoom browser target required");
   const url = databaseUrl(manifest, name!, "migration");
   await assertDatabaseIdentity(url, manifest, "migration");
-  const client = new Client({ connectionString: url });
+  const client = new Client(withSessionOptions({ connectionString: url }));
   try {
     await client.connect();
     await client.query('UPDATE "IdentityRateLimit" SET "startedAt"=now()-interval \'16 minutes\'');
@@ -120,6 +122,8 @@ for (const locale of ["en", "ar"] as const) {
       const { id } = await post(context, "/api/communities", { name: "Zoom مجتمع دراسة", description: "Academic learning · تعلم مشترك", visibility: "PUBLIC" });
       const { id: postId } = await post(context, `/api/communities/${id}/posts`, { requestId: randomUUID(), type: "RESOURCE", title: "التزامن Concurrency discussion", body: "MixedIdentifier".repeat(30), resourceUrl: "https://example.com/" + "reference".repeat(20) });
       await post(context, `/api/communities/${id}/posts/${postId}/comments`, { requestId: randomUUID(), body: "تعليق طويل · A thoughtful bilingual comment" });
+      // Stage 8 (a2) P3-10: a saved post, so /saved shows a full card at each zoom.
+      expect((await context.request.put(`/api/communities/${id}/posts/${postId}/save`, { data: { saved: true }, headers: { Origin: origin } })).status()).toBe(200);
       await page.goto(`/${locale}/profile`);
       await setBrowserZoom(worker, 1);
       // Native window bounds do not guarantee the required content width.
@@ -144,7 +148,7 @@ for (const locale of ["en", "ar"] as const) {
         console.log(`${locale} native zoom ${factor * 100}%: ${JSON.stringify(measurement)}`);
         // Stage 2 views whose page renders an h1 in every state: each also checks it shows the intended one.
         const membersView = `communities/${id}?tab=members`, noAccess = `communities/${randomUUID()}`, communitySearch = "search?tab=communities&q=Zoom";
-        for (const path of ["", "signin", "verify", "profile", "communities", `communities/${id}`, membersView, noAccess, `communities/${id}/posts/${postId}`, "notifications", "search", `search?tab=posts&community=${id}`, "search?tab=people", communitySearch, `people/${directoryId}`, "messages", `messages/${conversationId}`]) {
+        for (const path of ["", "signin", "verify", "profile", "communities", `communities/${id}`, membersView, noAccess, `communities/${id}/posts/${postId}`, "notifications", "search", `search?tab=posts&community=${id}`, "search?tab=people", communitySearch, `people/${directoryId}`, "messages", `messages/${conversationId}`, "saved"]) {
           await page.goto(`/${locale}/${path}`);
           await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
           if (path === membersView) await expect(page.locator("#requests-heading")).toBeVisible();
@@ -156,11 +160,15 @@ for (const locale of ["en", "ar"] as const) {
             await expect(page.locator("#comments-heading")).toBeVisible();
           }
           // Each locale's run creates its own "Zoom مجتمع دراسة", so the other locale's may be listed too.
+          if (path === "saved") {
+            await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+            await expect(page.locator(`#post-${postId} [data-save]`)).toHaveAttribute("aria-pressed", "true");
+          }
           if (path === communitySearch) await expect(page.locator('[data-search-result="community"]').filter({ hasText: "Zoom مجتمع دراسة" }).first()).toBeVisible();
           if (path.startsWith("messages/")) {
             await expect(page.locator("#message-history")).toBeVisible();
             await page.getByLabel(messagingText[locale].body, { exact: true }).fill("Zoom message رسالة");
-            await page.getByRole("button", { name: messagingText[locale].send, exact: true }).focus(); await page.keyboard.press("Enter");
+            await pressWhenReady(page.getByRole("button", { name: messagingText[locale].send, exact: true }));
             await expect(page.locator("#message-status")).toHaveText(messagingText[locale].saved);
           }
           await expectZoomMeasurement(page, baseline, factor);

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID, createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options";
 import { createLocalDatabase } from "../../src/server/database/client";
 import { digest, newToken } from "../../src/server/identity/policy";
 import { changeMembership } from "../../src/server/communities/service";
@@ -43,7 +44,7 @@ describe.skipIf(!evaluating)("M5-02 synthetic retrieval quality on fresh Postgre
     if (!manifest) throw new Error("Evaluation must use its focused runner");
     db = await createLocalDatabase(databaseUrl(manifest, name!, "runtime"));
     const url = databaseUrl(manifest, name!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
-    migration = new Client({ connectionString: url }); await migration.connect();
+    migration = new Client(withSessionOptions({ connectionString: url })); await migration.connect();
     // Name/marker checks precede every fixture write. Refuse a populated target,
     // including a previously used evaluation target; never clear/reuse its data.
     const count = await migration.query<{ count: number }>('SELECT count(*)::int AS count FROM "User"');

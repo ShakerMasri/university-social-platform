@@ -16,6 +16,10 @@ type RebuiltCommunityText = {
   joinToPost: string; noPosts: string; morePosts: string; nextRequests: string; nextMembers: string; firstPage: string;
   joinedDone: string; requestedDone: string; leftDone: string; cancelledDone: string; approvedDone: string; rejectedDone: string; removedDone: string;
   loadingPage: string;
+  /** Page-load failures (a read failed; nothing the user did). */
+  listFailed: string; communityFailed: string; loadFailedBody: string;
+  /** A retried create whose earlier request was saved with other details (409). */
+  createConflict: string;
 };
 export const communityText: Record<Locale, CommunityText> = {
   en: {
@@ -52,6 +56,9 @@ export const communityText: Record<Locale, CommunityText> = {
     leftDone: "You left the community.", cancelledDone: "Request cancelled.",
     approvedDone: "Request approved.", rejectedDone: "Request rejected.", removedDone: "Member removed.",
     loadingPage: "Loading…",
+    listFailed: "Communities couldn't be loaded", communityFailed: "This community couldn't be loaded",
+    loadFailedBody: "Something went wrong on our side. Try again in a moment.",
+    createConflict: "Your earlier attempt may already have created a community. Check Your communities before creating it again.",
   },
   ar: {
     title: "المجتمعات", name: "اسم المجتمع", description: "الوصف", visibility: "الظهور",
@@ -87,5 +94,8 @@ export const communityText: Record<Locale, CommunityText> = {
     leftDone: "غادرت المجتمع.", cancelledDone: "تم إلغاء الطلب.",
     approvedDone: "تم قبول الطلب.", rejectedDone: "تم رفض الطلب.", removedDone: "تمت إزالة العضو.",
     loadingPage: "جارٍ التحميل…",
+    listFailed: "تعذّر تحميل المجتمعات", communityFailed: "تعذّر تحميل هذا المجتمع",
+    loadFailedBody: "حدث خطأ من جهتنا. حاول مجددًا بعد قليل.",
+    createConflict: "ربما أنشأت محاولتك السابقة مجتمعًا بالفعل. تحقّق من «مجتمعاتك» قبل إنشائه مجددًا.",
   },
 };

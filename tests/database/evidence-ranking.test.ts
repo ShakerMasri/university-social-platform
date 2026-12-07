@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options";
 import { createLocalDatabase } from "../../src/server/database/client";
 import { digest, newToken } from "../../src/server/identity/policy";
 import { logout } from "../../src/server/identity/service";
@@ -44,7 +45,7 @@ describe.skipIf(!enabled)("M5-04A paired ranking experiment on fresh PostgreSQL"
     if (!manifest) throw new Error("Focused runner required");
     db = await createLocalDatabase(databaseUrl(manifest, name!, "runtime"));
     const url = databaseUrl(manifest, name!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
-    migration = new Client({ connectionString: url }); await migration.connect();
+    migration = new Client(withSessionOptions({ connectionString: url })); await migration.connect();
     if ((await migration.query<{ count: number }>('SELECT count(*)::int AS count FROM "User"')).rows[0].count !== 0) throw new Error("Fresh empty target required; no adoption or clearing");
     if (process.env.M5_RANKING_SECURITY_ONLY === "1") await seedCorpus();
   });
@@ -181,7 +182,7 @@ describe.skipIf(!enabled)("M5-04A paired ranking experiment on fresh PostgreSQL"
   it("rechecks permission after removal wins the actual retrieval lock queue", async () => {
     const reader = await actor();
     await migration.query('INSERT INTO "CommunityMembership" ("communityId","userId",status) VALUES ($1,$2,\'MEMBER\')', [privateCommunity, reader.id]);
-    const lock = new Client({ connectionString: databaseUrl(manifest!, name!, "migration") }); await lock.connect();
+    const lock = new Client(withSessionOptions({ connectionString: databaseUrl(manifest!, name!, "migration") })); await lock.connect();
     await lock.query("BEGIN"); await lock.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text,0))", [privateCommunity]);
     async function waitForLocks(minimum: number) {
       const deadline = performance.now() + 2000;

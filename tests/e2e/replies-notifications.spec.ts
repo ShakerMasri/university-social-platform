@@ -1,6 +1,7 @@
-import { expect, test, type APIRequestContext, type BrowserContext } from "@playwright/test";
+import { expect, test, type APIRequestContext, type BrowserContext, type Request } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options";
 import { syntheticTokenFor } from "./synthetic-mail";
 import { openNotificationsFromShell } from "./shell-navigation";
 import { readManifest, databaseUrl, assertDatabaseIdentity } from "../../tools/database/targets";
@@ -26,7 +27,7 @@ async function fixture<T>(run: (client: Client) => Promise<T>) {
   const manifest = readManifest(), name = process.env.M2_BROWSER_DATABASE;
   if (!manifest.databases.some(record => record.name === name && record.kind === "test" && record.ready)) throw new Error("Owned disposable voting browser target required");
   const url = databaseUrl(manifest, name!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
-  const client = new Client({ connectionString: url });
+  const client = new Client(withSessionOptions({ connectionString: url }));
   try { await client.connect(); return await run(client); }
   catch { throw new Error("Synthetic voting fixture failed; credentials omitted"); }
   finally { await client.end(); }
@@ -401,6 +402,8 @@ for (const locale of ["en", "ar"] as const) {
       await expect(page.getByRole("main").getByRole("status").filter({ hasText: text.openFailed })).toBeFocused();
       await expect(bell(1)).toBeVisible();
       await expect(page.getByText(text.unreadCount.replace("{count}", (1).toLocaleString(locale)), { exact: true })).toBeVisible();
+      // A count above 0 cannot say which row was read: the rows keep their markers until the next load.
+      await expect(page.locator('main [data-unread="true"]')).toHaveCount(2);
       // The header preview: same campus time, and the same correction.
       await pressWhenReady(bell(1));
       const preview = page.getByRole("region", { name: shell.notificationsPreview, exact: true });
@@ -411,6 +414,8 @@ for (const locale of ["en", "ar"] as const) {
       await expect(bell(0)).toBeVisible();
       // The page's summary follows the preview's correction (re-review P3-1).
       await expect(page.getByText(text.allRead, { exact: true })).toBeVisible();
+      // A count of 0 means every listed row is read: the markers go without a reload (Stage 6 carry-over).
+      await expect(page.locator('main [data-unread="true"]')).toHaveCount(0);
       await page.unroute(open);
       // The rows show the server's read state on the next load.
       await page.reload();
@@ -421,6 +426,68 @@ for (const locale of ["en", "ar"] as const) {
     } finally { await member.close(); }
   });
 }
+
+// Stage 8 (a2) review P3-1: a count read that started before the page's
+// snapshot must not mark that newer snapshot "all read". The reviewer's
+// path: on Home, an open from the header preview reaches the server but its
+// answer is lost, so a count read starts (held here); a new notification
+// arrives; Home's own "See all" link opens /notifications (a plain link: no
+// other surface reads the count on the way); then the old count (0) arrives.
+test("a count read from before the page's snapshot cannot clear a newer notification's unread marker", async ({ context, browser }) => {
+  await signIn(context); const id = await space(context), text = notificationText.en, shell = shellText.en;
+  const member = await browser.newContext({ baseURL: origin });
+  try {
+    const recipient = await signIn(member); await post(member.request, `/api/communities/${id}/memberships`, { action: "join" });
+    const notify = (title: string) => fixture(async client => {
+      const postId = randomUUID(), notificationId = randomUUID();
+      await client.query('INSERT INTO "Post" (id,"communityId",type,title,body) VALUES ($1,$2,\'ANNOUNCEMENT\',$3,\'Body\')', [postId, id, title]);
+      await client.query('INSERT INTO "Notification" (id,"recipientId","postId","eventKey",kind) VALUES ($1,$2,$3,$3,\'ANNOUNCEMENT\')', [notificationId, recipient, postId]);
+      return notificationId;
+    });
+    const firstTitle = `Snapshot first ${id.slice(0, 8)}`, first = await notify(firstTitle);
+    const page = await member.newPage();
+    await page.goto("/en");
+    const bell = (count: number) => page.getByRole("banner").getByRole("button", { name: count ? withUnreadCount(shell.notificationsUnread, count, "en") : text.title, exact: true });
+    const homePanel = page.locator('section[aria-labelledby="home-notifications-heading"]');
+    await expect(homePanel.getByText(firstTitle)).toBeVisible();
+    await expect(bell(1)).toBeVisible();
+    let release!: () => void, holdNext = false, heldRequest: Request | undefined;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const countRead = "**/api/notifications";
+    await page.route(countRead, async route => {
+      if (!holdNext || route.request().method() !== "GET") return route.fallback();
+      holdNext = false; heldRequest = route.request();
+      const response = await route.fetch(); await held; await route.fulfill({ response });
+    });
+    await pressWhenReady(bell(1));
+    const preview = page.getByRole("banner").getByRole("region", { name: shell.notificationsPreview, exact: true });
+    const item = preview.getByRole("button").filter({ hasText: firstTitle });
+    await expect(item).toBeVisible();
+    await page.route("**/api/notifications/*/open", async route => { await route.fetch(); await route.abort("failed"); }, { times: 1 });
+    holdNext = true;
+    await item.click();
+    await expect(preview.getByRole("alert")).toHaveText(shell.notificationsOpenFailed);
+    await expect.poll(() => heldRequest).toBeDefined();
+    // A newer notification arrives; the user follows Home's "See all".
+    const second = await notify(`Snapshot second ${id.slice(0, 8)}`);
+    await page.keyboard.press("Escape");
+    await homePanel.getByRole("link", { name: shell.notificationsSeeAll, exact: true }).click();
+    await expect(page).toHaveURL(`${origin}/en/notifications`);
+    const newer = page.locator(`#notification-${second}`);
+    await expect(newer).toHaveAttribute("data-unread", "true");
+    await expect(page.locator(`#notification-${first}`)).toHaveAttribute("data-unread", "false");
+    // The old answer (0) now arrives: it predates this snapshot and is ignored.
+    const delivered = page.waitForEvent("requestfinished", request => request === heldRequest);
+    release(); await delivered;
+    // Nothing visible marks an ignored answer: give the page time to apply it if it would.
+    await page.waitForTimeout(300);
+    await expect(newer).toHaveAttribute("data-unread", "true");
+    await expect(newer).toContainText(shell.unreadMarker);
+    await expect(page.getByText(text.unreadCount.replace("{count}", (1).toLocaleString("en")), { exact: true })).toBeVisible();
+    await expect(page.getByText(text.allRead, { exact: true })).toHaveCount(0);
+    await page.unroute(countRead);
+  } finally { await member.close(); }
+});
 
 // Stage 6 review P3-3: the rate-limited open, a late count read that must not
 // undo a newer "Mark all as read" (one change counter for every surface), and
@@ -504,6 +571,8 @@ for (const locale of ["en", "ar"] as const) {
       await expect(status.filter({ hasText: text.failed })).toBeFocused();
       await expect(bell(0)).toBeVisible();
       await expect(page.getByText(text.allRead, { exact: true })).toBeVisible();
+      // ...and so do the rows' unread markers, without a reload (Stage 6 carry-over).
+      await expect(page.locator('main [data-unread="true"]')).toHaveCount(0);
       expect(await unreadInDatabase()).toBe(0);
     } finally { await member.close(); }
   });

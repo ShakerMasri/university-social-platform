@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options.ts";
 
 export const manifestPath = resolve(".cache/m1b/manifest.json");
 const imageDigest = "sha256:afc7e2d441324c0388fa80c3d24f733b4194a4eb7f47dd8ee2b08eb1a24a647c";
@@ -83,7 +84,7 @@ export function assertDistinctTargets(main: string, shadow: string, m: LocalMani
 
 export async function assertDatabaseIdentity(url: string, m: LocalManifest, role: "runtime" | "migration") {
   const name = validateTarget(url, m, role); // Reject malformed/remote targets before connecting.
-  const client = new Client({ connectionString: url, connectionTimeoutMillis: 5000, statement_timeout: 5000 });
+  const client = new Client(withSessionOptions({ connectionString: url, connectionTimeoutMillis: 5000, statement_timeout: 5000 }));
   try {
     await client.connect();
     const result = await client.query<{

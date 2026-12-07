@@ -16,7 +16,7 @@ export const postText: Record<Locale, PostText> = {
     linkHint: "Optional HTTP or HTTPS link. Links open in a new tab; the platform does not fetch or preview their content.",
     limits: "Title: 1–160 characters. Text: 1–10,000 characters. Resource link: up to 2,048 characters.",
     inCommunity: "in", resource: "Resource link", replies: "Replies",
-    loadFailedTitle: "This post couldn't be loaded", loadFailedBody: "Check your connection, then try again.",
+    loadFailedTitle: "This post couldn't be loaded", loadFailedBody: "Something went wrong on our side. Try again in a moment.",
     types: { QUESTION: "Question", DISCUSSION: "Discussion", RESOURCE: "Resource", ANNOUNCEMENT: "Announcement" },
   },
   ar: {
@@ -29,7 +29,7 @@ export const postText: Record<Locale, PostText> = {
     linkHint: "رابط اختياري ببروتوكول HTTP أو HTTPS، يفتح في علامة تبويب جديدة. لا تجلب المنصة محتواه ولا تعرض معاينة له.",
     limits: "العنوان: من حرف واحد إلى 160 حرفًا. النص: من حرف واحد إلى 10000 حرف. الرابط: حتى 2048 حرفًا.",
     inCommunity: "في", resource: "رابط المورد", replies: "الردود",
-    loadFailedTitle: "تعذّر تحميل هذا المنشور", loadFailedBody: "تحقق من اتصالك، ثم حاول مجددًا.",
+    loadFailedTitle: "تعذّر تحميل هذا المنشور", loadFailedBody: "حدث خطأ من جهتنا. حاول مجددًا بعد قليل.",
     types: { QUESTION: "سؤال", DISCUSSION: "نقاش", RESOURCE: "مورد", ANNOUNCEMENT: "إعلان" },
   },
 };

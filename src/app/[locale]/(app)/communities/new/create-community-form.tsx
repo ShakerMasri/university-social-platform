@@ -32,6 +32,10 @@ export function CreateCommunityForm({ locale }: { locale: Locale }) {
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(""), [errors, setErrors] = useState<FieldErrors>({});
   const [focusRequest, setFocusRequest] = useState<{ target: "name" | "description" | "message"; count: number } | null>(null);
   const sending = useRef(false), created = useRef(false);
+  // One retry key per draft (owner decision A3): a retry after a lost
+  // response returns the community the first request saved. Kept after
+  // success, so nothing can create a second one before navigation.
+  const requestId = useRef<string | null>(null);
   const feedback = useRef<HTMLParagraphElement>(null);
 
   // Focus after React has rendered the message or error, never before.
@@ -52,10 +56,11 @@ export function CreateCommunityForm({ locale }: { locale: Locale }) {
     setErrors(found); setMessage("");
     if (found.name || found.description) { focus(found.name ? "name" : "description"); return; }
     sending.current = true; setBusy(true);
+    requestId.current ??= crypto.randomUUID();
     try {
       const response = await fetch("/api/communities", {
         method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
-        body: JSON.stringify({ name, description, visibility }), signal: AbortSignal.timeout(requestTimeoutMs),
+        body: JSON.stringify({ requestId: requestId.current, name, description, visibility }), signal: AbortSignal.timeout(requestTimeoutMs),
       });
       if (response.ok) {
         const result = await response.json() as { id?: unknown };
@@ -63,7 +68,13 @@ export function CreateCommunityForm({ locale }: { locale: Locale }) {
         try { id = communityId(result.id); } catch { /* Unexpected answer: treated as a failure below. */ }
         if (id) { created.current = true; announceCommunitiesChanged(); router.push(`/${locale}/communities/${id}`); return; }
       }
-      setMessage(response.status === 429 ? text.rate : response.status === 403 ? text.needName : text.failed);
+      // 409: this key already created a community with other details (the
+      // draft changed after a lost response). A new key lets the edited
+      // draft be created deliberately, after the user has checked.
+      // The navigation's "My communities" reloads too, so the community the
+      // message points to is listed there (review P3-3).
+      if (response.status === 409) { requestId.current = null; announceCommunitiesChanged(); }
+      setMessage(response.status === 429 ? text.rate : response.status === 403 ? text.needName : response.status === 409 ? text.createConflict : text.failed);
       focus("message");
     } catch {
       setMessage(text.failed); focus("message");

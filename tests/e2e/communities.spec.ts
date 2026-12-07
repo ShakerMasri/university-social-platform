@@ -1,6 +1,7 @@
 import { expect, test, type APIRequestContext, type BrowserContext, type Page } from "@playwright/test";
 import { createHash, randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options";
 import { communityText } from "../../src/i18n/communities";
 import { identityText } from "../../src/i18n/identity";
 import { homeText } from "../../src/i18n/home";
@@ -19,7 +20,7 @@ async function fixture<T>(run: (client: Client) => Promise<T>) {
   const manifest = readManifest(), name = process.env.M2_BROWSER_DATABASE;
   if (!manifest.databases.some((d) => d.name === name && d.kind === "test" && d.ready)) throw new Error("Owned community browser target required");
   const url = databaseUrl(manifest, name!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
-  const client = new Client({ connectionString: url });
+  const client = new Client(withSessionOptions({ connectionString: url }));
   try { await client.connect(); return await run(client); }
   catch { throw new Error("Synthetic community fixture failed; diagnostics omitted"); }
   finally { await client.end(); }
@@ -197,6 +198,70 @@ for (const locale of ["en", "ar"] as const) {
     await expect(name).not.toHaveAttribute("aria-invalid", "true");
     const cancel = page.getByRole("link", { name: text.cancelCreate, exact: true });
     await expect(cancel).toHaveAttribute("href", `/${locale}/communities`);
+  });
+
+  // Stage 8 (a2), owner decision A3: one retry key per draft. The server saves
+  // the first request but its answer is lost: pressing Create again sends the
+  // same key and opens that community instead of making a second one. If the
+  // draft was edited in between, the server answers 409 and the form asks the
+  // user to check first; the next press uses a new key.
+  test(`${locale}: a retry after a lost answer opens the community already created; an edited draft is asked to check first`, async ({ page, context }) => {
+    const text = communityText[locale]; await signIn(context, "Retry tester");
+    const keys: string[] = [];
+    page.on("request", request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname === "/api/communities") keys.push((request.postDataJSON() as { requestId: string }).requestId);
+    });
+    const form = page.getByRole("main").locator("form"), feedback = form.getByRole("status");
+    const name = page.getByLabel(text.name, { exact: true }), submit = page.getByRole("button", { name: text.create, exact: true });
+    const named = (value: string) => fixture(async client => (await client.query<{ id: string }>('SELECT id FROM "Community" WHERE name=$1', [value])).rows.map(row => row.id));
+    // The request reaches the server and is saved; only the answer is lost.
+    let loseAnswer = false;
+    await page.route("**/api/communities", async route => {
+      if (!loseAnswer || route.request().method() !== "POST") return route.fallback();
+      loseAnswer = false;
+      await route.fetch(); await route.abort("failed");
+    });
+    const loseNextAnswer = () => { loseAnswer = true; };
+
+    // 1. Same draft: the retry opens the community the first attempt saved.
+    const first = `Retry مجتمع ${randomUUID().slice(0, 8)}`;
+    await page.goto(`/${locale}/communities/new`);
+    await expect(name).toBeEnabled(); await name.fill(first);
+    loseNextAnswer();
+    await pressWhenReady(submit);
+    await expect(feedback).toHaveText(text.failed); await expect(feedback).toBeFocused();
+    const saved = await named(first);
+    expect(saved).toHaveLength(1);
+    await pressWhenReady(submit);
+    await expect(page).toHaveURL(`${origin}/${locale}/communities/${saved[0]}`);
+    expect(await named(first)).toEqual(saved);
+    expect(keys).toHaveLength(2); expect(keys[1]).toBe(keys[0]);
+
+    // 2. Edited draft: the server refuses the old key with 409, the form says
+    // to check Your communities, and the next press is a new, deliberate create.
+    keys.length = 0;
+    const original = `Retry original ${randomUUID().slice(0, 8)}`, edited = `${original} تعديل`;
+    await page.goto(`/${locale}/communities/new`);
+    await expect(name).toBeEnabled(); await name.fill(original);
+    loseNextAnswer();
+    await pressWhenReady(submit);
+    await expect(feedback).toHaveText(text.failed);
+    // The lost answer told the page nothing: the navigation's list does not have it yet.
+    const navigationLink = myCommunities(page, locale).getByRole("link", { name: original, exact: true });
+    await expect(navigationLink).toHaveCount(0);
+    await name.fill(edited);
+    await pressWhenReady(submit);
+    await expect(feedback).toHaveText(text.createConflict); await expect(feedback).toBeFocused();
+    // Review P3-3: the 409 reloads "My communities", so the community the message points to is listed.
+    await expect(navigationLink).toBeVisible();
+    await expect(page).toHaveURL(`${origin}/${locale}/communities/new`);
+    expect(await named(edited)).toEqual([]);
+    await pressWhenReady(submit);
+    await expect(page).toHaveURL(new RegExp(`/${locale}/communities/[0-9a-f-]{36}$`));
+    const [created] = await named(edited);
+    await expect(page).toHaveURL(`${origin}/${locale}/communities/${created}`);
+    expect(await named(original)).toHaveLength(1);
+    expect(keys).toHaveLength(3); expect(keys[1]).toBe(keys[0]); expect(keys[2]).not.toBe(keys[0]);
   });
 }
 

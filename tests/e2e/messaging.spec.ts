@@ -1,7 +1,9 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options";
 import { syntheticTokenFor } from "./synthetic-mail";
+import { pressWhenReady } from "./keyboard-ready";
 import { primaryNavLink } from "./shell-navigation";
 import { searchText } from "../../src/i18n/search";
 import { assertDatabaseIdentity, databaseUrl, readManifest } from "../../tools/database/targets";
@@ -16,7 +18,7 @@ async function fixture<T>(run: (client: Client) => Promise<T>) {
   const manifest = readManifest(), name = process.env.M2_BROWSER_DATABASE;
   if (!manifest.databases.some(row => row.name === name && row.kind === "test" && row.ready)) throw new Error("Owned disposable messaging browser target required");
   const url = databaseUrl(manifest, name!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
-  const client = new Client({ connectionString: url });
+  const client = new Client(withSessionOptions({ connectionString: url }));
   try { await client.connect(); return await run(client); }
   catch { throw new Error("Synthetic messaging fixture failed; private diagnostics omitted"); }
   finally { await client.end(); }
@@ -56,7 +58,7 @@ async function refresh(page: Page, locale: "en" | "ar") {
 async function send(page: Page, locale: "en" | "ar", body: string) {
   const text = messagingText[locale];
   await page.getByLabel(text.body, { exact: true }).fill(body);
-  await page.getByRole("button", { name: text.send, exact: true }).focus(); await page.keyboard.press("Enter");
+  await pressWhenReady(page.getByRole("button", { name: text.send, exact: true }));
   await expect(page.locator("#message-status")).toHaveText(text.saved);
 }
 test("HTTP boundaries enforce authentication, exact JSON, origin, bounds and private safe errors", async ({ context, browser }) => {
@@ -207,7 +209,7 @@ for (const locale of ["en", "ar"] as const) {
       await page.goto(`/${locale}/people/${peer.directoryId.toUpperCase()}`);
       await expect(page.getByRole("heading", { name: peerName, exact: true })).toBeVisible();
       await page.getByLabel(text.body, { exact: true }).fill("Mixed-case peer request");
-      await page.getByRole("button", { name: text.send, exact: true }).focus(); await page.keyboard.press("Enter");
+      await pressWhenReady(page.getByRole("button", { name: text.send, exact: true }));
       await expect(page).toHaveURL(/\/messages\/[a-f0-9-]+$/);
       await expect(page.getByText("Mixed-case peer request", { exact: true })).toBeVisible();
     } finally { await other.close(); }
@@ -276,7 +278,7 @@ for (const locale of ["en", "ar"] as const) {
       await page.getByRole("button", { name: searchText[locale].submit, exact: true }).click();
       await page.getByRole("link", { name, exact: true }).click(); await expect(page).toHaveURL(/\/people\/[a-f0-9-]+$/);
       await page.getByLabel(text.body, { exact: true }).fill("طلب مرحبًا <script>window.messageXSS=1</script>");
-      await page.getByRole("button", { name: text.send, exact: true }).focus(); await page.keyboard.press("Enter");
+      await pressWhenReady(page.getByRole("button", { name: text.send, exact: true }));
       await expect(page).toHaveURL(/\/messages\/[a-f0-9-]+$/);
       const id = page.url().split("/").at(-1)!;
       await expect(thread(page).getByText(text.outgoing, { exact: true })).toBeVisible();
@@ -442,7 +444,7 @@ for (const locale of ["en", "ar"] as const) {
       await refresh(page, locale); // The fifth slot is now used; identical retries remain authorized.
       await expect(page.getByLabel(text.body, { exact: true })).toHaveValue(body);
       await expect(page.getByLabel(text.body, { exact: true })).toHaveAttribute("readonly", "");
-      await page.getByRole("button", { name: text.retrySend, exact: true }).focus(); await page.keyboard.press("Enter");
+      await pressWhenReady(page.getByRole("button", { name: text.retrySend, exact: true }));
       await expect(page.locator("#message-status")).toHaveText(text.saved);
       expect(attempts).toHaveLength(2); expect(new Set(attempts).size).toBe(1);
       const messages = await other.request.get(`/api/conversations/${p.conversationId}/messages`);

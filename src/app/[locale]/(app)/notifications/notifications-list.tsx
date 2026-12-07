@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import type { Locale } from "@/i18n/locales";
 import { notificationText } from "@/i18n/notifications";
@@ -28,24 +28,37 @@ export function NotificationsList({ locale, initial }: { locale: Locale; initial
   const pathname = usePathname(), pending = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(""), [unavailable, setUnavailable] = useState(false);
   const [unread, setUnread] = useState(initial.unread);
+  // Read state only moves forward, so once the server's count was 0 every row
+  // listed here is read, even if a later notification raises the count. This
+  // corrects the rows after a lost open or "Mark all" response. A count above
+  // 0 cannot say which row was read; those rows update on the next load.
+  const [allRead, setAllRead] = useState(initial.unread === 0);
+  const applyUnread = useCallback((count: number) => { setUnread(count); if (count === 0) setAllRead(true); }, []);
   const [source, setSource] = useState({ initial, locale, pathname });
   // A server refresh replaces the snapshot. Reset during render so an old
   // count or state is never painted under new props.
   if (source.initial !== initial || source.locale !== locale || source.pathname !== pathname) {
-    setSource({ initial, locale, pathname }); setUnread(initial.unread); setUnavailable(false); setBusy(false);
+    setSource({ initial, locale, pathname }); setUnread(initial.unread); setAllRead(initial.unread === 0); setUnavailable(false); setBusy(false);
     if (source.locale !== locale || source.pathname !== pathname) setMessage("");
   }
   useEffect(() => () => {
     pending.current?.abort(); pending.current = null; submitting.current = false;
   }, [initial, locale, pathname]);
+  // A count read that started before this snapshot (for example after a
+  // failed open on another page) may predate a notification listed here: it
+  // must not set "all read" (review P3-1). Taking a snapshot counts as a
+  // change, so such an answer is dropped. A layout effect runs in the same
+  // step as the commit that shows the snapshot, so no answer can land in
+  // between (re-review); it also runs before the subscription below.
+  useLayoutEffect(() => { noteNotificationChange(); }, [initial, locale, pathname]);
   // Any surface that corrects the server's unread count (this page, the
   // header preview, Home's panel) announces it; the summary line follows.
-  useEffect(() => onUnreadCount(setUnread), []);
+  useEffect(() => onUnreadCount(applyUnread), [applyUnread]);
   const parsePage = useCallback((value: unknown) => {
     const page = notificationPageResponse(value);
     if (page.scope !== initial.scope) { setUnavailable(true); router.refresh(); throw new Error("Access changed"); }
-    setUnread(page.unread); return page;
-  }, [initial.scope, router]);
+    applyUnread(page.unread); return page;
+  }, [initial.scope, router, applyUnread]);
 
   async function act(id?: string) {
     if (submitting.current) return;
@@ -107,7 +120,7 @@ export function NotificationsList({ locale, initial }: { locale: Locale; initial
                 <ul className={styles.rows}>
                   {items.map(item => (
                     <li key={item.id}>
-                      <NotificationRow locale={locale} item={item} disabled={!hydrated || busy} onOpen={() => void act(item.id)} />
+                      <NotificationRow locale={locale} item={allRead ? { ...item, read: true } : item} disabled={!hydrated || busy} onOpen={() => void act(item.id)} />
                     </li>
                   ))}
                 </ul>

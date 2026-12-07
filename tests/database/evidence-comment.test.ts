@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options";
 import { createLocalDatabase } from "../../src/server/database/client";
 import { digest, newToken } from "../../src/server/identity/policy";
 import { logout } from "../../src/server/identity/service";
@@ -55,7 +56,7 @@ describe.skipIf(!enabled)("M5-04B post/comment selection on fresh PostgreSQL", (
     for (const [path, expected] of Object.entries(registration.hashes)) expect(sha(readFileSync(path, "utf8"))).toBe(expected);
     db = await createLocalDatabase(databaseUrl(manifest, name!, "runtime"));
     const url = databaseUrl(manifest, name!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
-    migration = new Client({ connectionString: url }); await migration.connect();
+    migration = new Client(withSessionOptions({ connectionString: url })); await migration.connect();
     if ((await migration.query<{ count: number }>('SELECT count(*)::int AS count FROM "User"')).rows[0].count !== 0) throw new Error("Fresh empty target required; no adoption or clearing");
     owner = await actor();
     for (const [id, visibility] of [[publicCommunity, "PUBLIC"], [privateCommunity, "PRIVATE"]]) {
@@ -172,7 +173,7 @@ describe.skipIf(!enabled)("M5-04B post/comment selection on fresh PostgreSQL", (
 
   it("rechecks access when removal wins the actual comment retrieval lock queue", async () => {
     const reader = await actor(); await migration.query('INSERT INTO "CommunityMembership" ("communityId","userId",status) VALUES ($1,$2,\'MEMBER\')', [privateCommunity, reader.id]);
-    const lock = new Client({ connectionString: databaseUrl(manifest!, name!, "migration") }); await lock.connect();
+    const lock = new Client(withSessionOptions({ connectionString: databaseUrl(manifest!, name!, "migration") })); await lock.connect();
     await lock.query("BEGIN"); await lock.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text,0))", [privateCommunity]);
     async function waitForLocks(minimum: number) {
       for (let round = 0; round < 100; round++) {

@@ -2,6 +2,7 @@ import { chromium, expect, test, type BrowserContext, type APIRequestContext, ty
 import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options";
 import { syntheticTokenFor } from "./synthetic-mail";
 import { readManifest, databaseUrl, assertDatabaseIdentity } from "../../tools/database/targets";
 import { feedText } from "../../src/i18n/feed";
@@ -19,7 +20,7 @@ async function fixture<T>(run: (client: Client) => Promise<T>) {
   const manifest = readManifest(), name = process.env.M2_BROWSER_DATABASE;
   if (process.env.M2_BROWSER_GROUP !== "feed" || !manifest.databases.some(row => row.name === name && row.kind === "test" && row.ready)) throw new Error("Guarded disposable feed browser target required");
   const url = databaseUrl(manifest, name!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
-  const client = new Client({ connectionString: url });
+  const client = new Client(withSessionOptions({ connectionString: url }));
   try { await client.connect(); return await run(client); }
   catch { throw new Error("Synthetic feed fixture failed; credentials omitted"); }
   finally { await client.end(); }

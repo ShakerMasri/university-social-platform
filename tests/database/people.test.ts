@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options";
 import { createLocalDatabase } from "../../src/server/database/client";
 import { requestSignIn, confirmSignIn, updateOwnProfile, logout } from "../../src/server/identity/service";
 import { newToken, digest } from "../../src/server/identity/policy";
@@ -18,7 +19,7 @@ const key = randomBytes(32).toString("hex"), options = { domains: ["university.t
 beforeAll(async () => {
   db = await createLocalDatabase(databaseUrl(manifest, name!, "runtime"));
   const url = databaseUrl(manifest, name!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
-  migration = new Client({ connectionString: url }); await migration.connect();
+  migration = new Client(withSessionOptions({ connectionString: url })); await migration.connect();
 });
 afterAll(async () => { await db?.$disconnect(); await migration?.end(); });
 async function actor() {
@@ -33,7 +34,7 @@ const deny = (result: Promise<unknown>, status: number) => expect(result).reject
 const save = (user: { token: string }, displayName: string) => saveDirectoryProfile(db, user.token, { displayName });
 const search = (user: { token: string }, q: string, after?: string) => searchPeople(db, user.token, peopleInput(new URLSearchParams({ q, ...(after ? { after } : {}) })), key);
 async function blocker(userId: string) {
-  const client = new Client({ connectionString: databaseUrl(manifest, name!, "migration") }); await client.connect();
+  const client = new Client(withSessionOptions({ connectionString: databaseUrl(manifest, name!, "migration") })); await client.connect();
   await client.query("BEGIN"); await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text,0))", [`profile-directory:${userId}`]);
   return client;
 }
@@ -105,7 +106,7 @@ describe("permission-aware people discovery", () => {
     await db.session.create({ data: { userId: owner.id, tokenDigest: digest(secondToken), expiresAt: new Date(Date.now() + 86400000) } });
     for (let i = 0; i < 29; i++) await save(owner, "Concurrent profile");
     const clients = await Promise.all([createLocalDatabase(databaseUrl(manifest, name!, "runtime")), createLocalDatabase(databaseUrl(manifest, name!, "runtime"))]);
-    const locker = new Client({ connectionString: databaseUrl(manifest, name!, "migration") }); await locker.connect();
+    const locker = new Client(withSessionOptions({ connectionString: databaseUrl(manifest, name!, "migration") })); await locker.connect();
     let outcomes: Promise<{ accepted: boolean; status?: number }>[] = [];
     try {
       await locker.query("BEGIN");
@@ -275,7 +276,7 @@ describe("permission-aware people discovery", () => {
   it("restricts runtime grants, enforces independent profile IDs and preserves persisted labels across connections", async () => {
     const owner = await actor(); await save(owner, "Member stable");
     const profile = await db.profile.findUniqueOrThrow({ where: { userId: owner.id } });
-    const runtime = new Client({ connectionString: databaseUrl(manifest, name!, "runtime") }); await runtime.connect();
+    const runtime = new Client(withSessionOptions({ connectionString: databaseUrl(manifest, name!, "runtime") })); await runtime.connect();
     try {
       for (const sql of ['UPDATE "Profile" SET "directoryId"=gen_random_uuid()', 'UPDATE "Profile" SET "userId"=gen_random_uuid()', 'UPDATE "Profile" SET "directoryVisible"=true', 'DELETE FROM "Profile"']) await expect(runtime.query(sql)).rejects.toMatchObject({ code: "42501" });
       const persisted = (await runtime.query('SELECT "displayName","directoryVisible","directoryId" FROM "Profile" WHERE "userId"=$1', [owner.id])).rows[0];
@@ -291,7 +292,7 @@ describe("permission-aware people discovery", () => {
   });
   it("upgrades populated profiles without opting in or changing existing attribution/content", async () => {
     const url = databaseUrl(manifest, upgrade!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
-    const client = new Client({ connectionString: url }); await client.connect();
+    const client = new Client(withSessionOptions({ connectionString: url })); await client.connect();
     try {
       const migrationName = "20261105000000_m4_people";
       for (const file of readdirSync("prisma/migrations").filter(file => /^\d/.test(file) && file < migrationName).sort()) await client.query(readFileSync(`prisma/migrations/${file}/migration.sql`, "utf8"));

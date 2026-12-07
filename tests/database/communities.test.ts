@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options";
 import { createLocalDatabase } from "../../src/server/database/client";
 import { normalizeEmail } from "../../src/server/database/validation";
 import { confirmSignIn, logout, requestSignIn, updateOwnProfile } from "../../src/server/identity/service";
@@ -22,7 +23,7 @@ beforeAll(async () => {
   db = await createLocalDatabase(databaseUrl(manifest, name!, "runtime"));
   const url = databaseUrl(manifest, name!, "migration");
   await assertDatabaseIdentity(url, manifest, "migration");
-  migration = new Client({ connectionString: url }); await migration.connect();
+  migration = new Client(withSessionOptions({ connectionString: url })); await migration.connect();
 });
 afterAll(async () => { await db?.$disconnect(); await migration?.end(); });
 async function user(profile = true) {
@@ -66,7 +67,7 @@ describe("M3 real PostgreSQL persistence and authorization", () => {
   it("adds community tables without changing populated M2 identity, profile, challenge or session data", async () => {
     const url = databaseUrl(manifest, upgradeName!, "migration");
     await assertDatabaseIdentity(url, manifest, "migration");
-    const client = new Client({ connectionString: url }); await client.connect();
+    const client = new Client(withSessionOptions({ connectionString: url })); await client.connect();
     try {
       for (const file of ["20261009000000_m1b_foundation", "20261009010000_m1b_email_case_contract", "20261010000000_m2_identity"]) await client.query(readFileSync(`prisma/migrations/${file}/migration.sql`, "utf8"));
       const id = randomUUID();
@@ -182,7 +183,7 @@ describe("M3 real PostgreSQL persistence and authorization", () => {
     const owner = await user(), member = await user(), { id } = await createCommunity(db, owner.token, input());
     await changeMembership(db, member.token, id, { action: "join" });
     await changeMembership(db, owner.token, id, { action: "approve", userId: member.id });
-    const locker = new Client({ connectionString: databaseUrl(manifest, name!, "migration") }); await locker.connect();
+    const locker = new Client(withSessionOptions({ connectionString: databaseUrl(manifest, name!, "migration") })); await locker.connect();
     try {
       await locker.query("BEGIN"); await locker.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [id]);
       const reading = denied(readCommunity(db, member.token, id), 404);
@@ -258,7 +259,7 @@ describe("M3 real PostgreSQL persistence and authorization", () => {
       const { id } = await createCommunity(db, targetOwner.token, input("PUBLIC"));
       const secondToken = newToken();
       await migration.query('INSERT INTO "Session" (id, "userId", "tokenDigest", "expiresAt") VALUES ($1, $2, $3, now() + interval \'1 day\')', [randomUUID(), creator.id, digest(secondToken)]);
-      const locker = new Client({ connectionString: databaseUrl(manifest, name!, "migration") }); await locker.connect();
+      const locker = new Client(withSessionOptions({ connectionString: databaseUrl(manifest, name!, "migration") })); await locker.connect();
       const outcomes: Promise<PromiseSettledResult<unknown>>[] = [];
       const write = (action: "join" | "create", token: string) => action === "join" ? changeMembership(db, token, id, { action }) : createCommunity(db, token, input());
       const capture = (result: Promise<unknown>) => Promise.allSettled([result]).then(([outcome]) => outcome);
@@ -423,7 +424,7 @@ describe("M3 real PostgreSQL persistence and authorization", () => {
 
   it("gives up a community search after its 3-second statement timeout instead of waiting on a lock", async () => {
     const viewer = await user(), key = randomBytes(32).toString("hex");
-    const locker = new Client({ connectionString: databaseUrl(manifest, name!, "migration") }); await locker.connect();
+    const locker = new Client(withSessionOptions({ connectionString: databaseUrl(manifest, name!, "migration") })); await locker.connect();
     try {
       await locker.query("BEGIN");
       await locker.query('LOCK TABLE "Community" IN ACCESS EXCLUSIVE MODE');

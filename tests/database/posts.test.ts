@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options";
 import { createLocalDatabase } from "../../src/server/database/client";
 import { requestSignIn, confirmSignIn, updateOwnProfile } from "../../src/server/identity/service";
 import { newToken, digest } from "../../src/server/identity/policy";
@@ -20,7 +21,7 @@ const feedKey = randomBytes(32).toString("hex");
 beforeAll(async () => {
   db = await createLocalDatabase(databaseUrl(manifest, name!, "runtime"));
   const url = databaseUrl(manifest, name!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
-  migration = new Client({ connectionString: url }); await migration.connect();
+  migration = new Client(withSessionOptions({ connectionString: url })); await migration.connect();
 });
 afterAll(async () => { await db?.$disconnect(); await migration?.end(); });
 async function actor(profile = true) {
@@ -49,7 +50,7 @@ async function waiting(expected: number) {
 }
 async function locker(id: string) {
   const url = databaseUrl(manifest, name!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
-  const client = new Client({ connectionString: url }); await client.connect(); await client.query("BEGIN");
+  const client = new Client(withSessionOptions({ connectionString: url })); await client.connect(); await client.query("BEGIN");
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text,0))", [id]);
   return client;
 }
@@ -57,7 +58,7 @@ async function locker(id: string) {
 describe("M3 posts on disposable PostgreSQL", () => {
   it("adds posts without changing populated M2/M3 history", async () => {
     const url = databaseUrl(manifest, upgrade!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
-    const client = new Client({ connectionString: url }); await client.connect();
+    const client = new Client(withSessionOptions({ connectionString: url })); await client.connect();
     try {
       for (const file of ["20261009000000_m1b_foundation", "20261009010000_m1b_email_case_contract", "20261010000000_m2_identity", "20261010010000_m3_communities"]) await client.query(readFileSync(`prisma/migrations/${file}/migration.sql`, "utf8"));
       const user = randomUUID(), space = randomUUID();
@@ -208,7 +209,7 @@ describe("M3 posts on disposable PostgreSQL", () => {
 
   it("enforces SQL checks, reference integrity and no runtime edit/delete grants; preserves posts after author unlink", async () => {
     const owner = await actor(), space = await community(owner), post = await createPost(db, owner.token, space.id, content());
-    const runtime = new Client({ connectionString: databaseUrl(manifest, name!, "runtime") }); await runtime.connect();
+    const runtime = new Client(withSessionOptions({ connectionString: databaseUrl(manifest, name!, "runtime") })); await runtime.connect();
     try {
       for (const sql of ['UPDATE "Post" SET title=\'Hijack\'', 'DELETE FROM "Post"']) await expect(runtime.query(sql)).rejects.toMatchObject({ code: "42501" });
     } finally { await runtime.end(); }

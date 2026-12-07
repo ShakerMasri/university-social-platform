@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options.ts";
 import { assertDatabaseIdentity, databaseUrl, readManifest } from "../database/targets.ts";
 import { eligibleEmail, syntheticDomain } from "../../src/server/identity/policy.ts";
 import { validateDisplayName } from "../../src/server/database/validation.ts";
@@ -23,7 +24,7 @@ export async function manualDatabase(target: ManualFixtureTarget) {
   }
   const url = databaseUrl(manifest, target.databaseName, "migration");
   await assertDatabaseIdentity(url, manifest, "migration");
-  const client = new Client({ connectionString: url, connectionTimeoutMillis: 5000, statement_timeout: 10000 });
+  const client = new Client(withSessionOptions({ connectionString: url, connectionTimeoutMillis: 5000, statement_timeout: 10000 }));
   try {
     await client.connect();
     const result = await client.query<{ marker: string }>(

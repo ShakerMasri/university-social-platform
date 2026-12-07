@@ -4,6 +4,7 @@ import { signInPath } from "@/server/identity/return-path";
 import { isLocale } from "@/i18n/locales";
 import { communityText } from "@/i18n/communities";
 import { shellText } from "@/i18n/shell";
+import { uiText } from "@/i18n/ui";
 import { ButtonLink } from "@/ui/components/button";
 import { EmptyState, ErrorState } from "@/ui/components/state";
 import { loadViewer } from "@/app/[locale]/shell/viewer";
@@ -31,7 +32,7 @@ export default async function NewCommunity({ params }: { params: Promise<{ local
         <p className={styles.intro}>{text.createIntro}</p>
       </header>
       {viewer.state === "unavailable"
-        ? <ErrorState title={shellText[locale].sessionUnavailable} action={<a href={`/${locale}/communities/new`}>{text.createTitle}</a>} />
+        ? <ErrorState title={shellText[locale].sessionUnavailable} action={<a href={`/${locale}/communities/new`}>{uiText[locale].retry}</a>} />
         : viewer.displayName === null
           ? <EmptyState title={text.needName} action={<ButtonLink href={`/${locale}/profile`} variant="primary" prefetch={false}>{text.addName}</ButtonLink>} />
           : <CreateCommunityForm locale={locale} />}

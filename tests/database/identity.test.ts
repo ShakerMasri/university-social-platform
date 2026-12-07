@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options";
 import { createLocalDatabase } from "../../src/server/database/client";
 import { normalizeEmail } from "../../src/server/database/validation";
 import { allowIP, confirmInTransaction, confirmSignIn, logout, ownProfile, requestSignIn, updateOwnProfile } from "../../src/server/identity/service";
@@ -25,7 +26,7 @@ beforeAll(async () => {
   db = await createLocalDatabase(databaseUrl(manifest, name!, "runtime"));
   const url = databaseUrl(manifest, name!, "migration");
   await assertDatabaseIdentity(url, manifest, "migration");
-  migration = new Client({ connectionString: url }); await migration.connect();
+  migration = new Client(withSessionOptions({ connectionString: url })); await migration.connect();
 });
 afterAll(async () => { await db?.$disconnect(); await migration?.end(); });
 
@@ -43,7 +44,7 @@ describe("M2 on real disposable PostgreSQL", () => {
   it("preserves populated M1b identity data in the additive migration and checks the new constraints/grants", async () => {
     const url = databaseUrl(manifest, upgradeName!, "migration");
     await assertDatabaseIdentity(url, manifest, "migration");
-    const client = new Client({ connectionString: url }); await client.connect();
+    const client = new Client(withSessionOptions({ connectionString: url })); await client.connect();
     try {
       for (const file of ["20261009000000_m1b_foundation", "20261009010000_m1b_email_case_contract"]) {
         await client.query(readFileSync(`prisma/migrations/${file}/migration.sql`, "utf8"));
@@ -191,7 +192,7 @@ describe("M2 on real disposable PostgreSQL", () => {
     const fixture = await issue();
     const session = (await confirmSignIn(db, options, fixture))!;
     const user = await db.user.findUniqueOrThrow({ where: { emailKey: normalizeEmail(fixture.email).emailKey } });
-    const locker = new Client({ connectionString: databaseUrl(manifest, name!, "migration") }); await locker.connect();
+    const locker = new Client(withSessionOptions({ connectionString: databaseUrl(manifest, name!, "migration") })); await locker.connect();
     let save: ReturnType<typeof updateOwnProfile> | undefined;
     try {
       await locker.query("BEGIN");
@@ -221,7 +222,7 @@ describe("M2 on real disposable PostgreSQL", () => {
     const session = await db.session.findUniqueOrThrow({ where: { tokenDigest: digest(token) } });
     const user = await db.user.findUniqueOrThrow({ where: { id: session.userId } });
     const before = await db.profile.create({ data: { userId: user.id, displayName: "Before expiry علي" } });
-    const locker = new Client({ connectionString: databaseUrl(manifest, name!, "migration") }); await locker.connect();
+    const locker = new Client(withSessionOptions({ connectionString: databaseUrl(manifest, name!, "migration") })); await locker.connect();
     let save: ReturnType<typeof updateOwnProfile> | undefined;
     let settled = false;
     try {
@@ -263,7 +264,7 @@ describe("M2 on real disposable PostgreSQL", () => {
     const fixture = await issue();
     const challenge = await db.emailOwnershipChallenge.findUniqueOrThrow({ where: { tokenDigest: digest(fixture.token) } });
     await migration.query('UPDATE "EmailOwnershipChallenge" SET "expiresAt" = clock_timestamp() + interval \'2 seconds\' WHERE id = $1', [challenge.id]);
-    const locker = new Client({ connectionString: databaseUrl(manifest, name!, "migration") }); await locker.connect();
+    const locker = new Client(withSessionOptions({ connectionString: databaseUrl(manifest, name!, "migration") })); await locker.connect();
     let attempt: ReturnType<typeof confirmSignIn> | undefined;
     try {
       await locker.query("BEGIN"); await locker.query('SELECT id FROM "User" WHERE id = $1 FOR UPDATE', [challenge.userId]);
@@ -307,7 +308,7 @@ describe("M2 on real disposable PostgreSQL", () => {
     const before = await state();
     expect(before.user.emailVerifiedAt).toBeNull();
     expect(before.sessions).toBe(0);
-    const locker = new Client({ connectionString: databaseUrl(manifest, name!, "migration"), connectionTimeoutMillis: 5000 });
+    const locker = new Client(withSessionOptions({ connectionString: databaseUrl(manifest, name!, "migration"), connectionTimeoutMillis: 5000 }));
     await locker.connect();
     let attempt: ReturnType<typeof confirmSignIn> | undefined;
     let settled = false;

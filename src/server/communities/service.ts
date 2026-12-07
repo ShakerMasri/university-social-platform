@@ -2,6 +2,7 @@ import "server-only";
 import type { Prisma, PrismaClient } from "../../generated/prisma/client.ts";
 import { sessionInTransaction } from "../identity/service.ts";
 import { consumeUserAttempt } from "../identity/attempt-budget.ts";
+import { digest } from "../identity/policy.ts";
 import { listReadTime } from "./clock.ts";
 import { communityId, communityInput, communityPageSize, membershipInput, membershipLimit } from "./policy.ts";
 
@@ -49,14 +50,31 @@ async function lockedCommunity(tx: Transaction, id: string, write: boolean) {
 }
 
 export function createCommunity(db: PrismaClient, token: unknown, input: Record<string, unknown>) {
-  const data = communityInput(input);
+  const { requestId, ...data } = communityInput(input);
   return mutating(db, token, async (tx, ownerId) => {
     // A per-user advisory lock enforces the local resource cap across sessions.
+    // It also serializes this user's retries, so a repeated key always finds
+    // the first request's community here, never a duplicate-key error.
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`community-budget:${ownerId}`}::text, 0))::text`;
+    // The retry key is scoped to the signed-in creator (as posts do): another
+    // user's identical key gives a different digest and never finds this row.
+    // Checked before the caps, so a retry of a saved create is not refused.
+    const submissionKey = requestId ? digest(`community-create:${ownerId}:${requestId}`) : null;
+    if (submissionKey) {
+      const existing = await tx.community.findUnique({ where: { submissionKey }, select: { id: true, ownerId: true, name: true, description: true, visibility: true } });
+      if (existing) {
+        if (existing.ownerId !== ownerId || existing.name !== data.name || existing.description !== data.description ||
+            existing.visibility !== data.visibility) throw new CommunityError(409);
+        return { id: existing.id };
+      }
+    }
     if (await tx.community.count({ where: { ownerId } }) >= 50) throw new CommunityError(429);
     if (await tx.communityMembership.count({ where: { userId: ownerId } }) >= membershipLimit) throw new CommunityError(429);
-    const community = await tx.community.create({ data: { ...data, ownerId,
-      memberships: { create: { userId: ownerId, status: "MEMBER" } } }, select: { id: true } });
+    // The owner's join time is on the database clock, like every other join
+    // (P3-11; communities/clock.ts): it bounds the owner's "N new".
+    const joinedAt = new Date(await listReadTime(tx));
+    const community = await tx.community.create({ data: { ...data, ownerId, submissionKey,
+      memberships: { create: { userId: ownerId, status: "MEMBER", createdAt: joinedAt } } }, select: { id: true } });
     return community;
   }, true);
 }

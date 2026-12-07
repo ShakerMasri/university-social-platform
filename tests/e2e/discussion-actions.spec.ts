@@ -1,6 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options";
 import { readManifest, databaseUrl, assertDatabaseIdentity } from "../../tools/database/targets";
 import { syntheticTokenFor } from "./synthetic-mail";
 import { pressWhenReady } from "./keyboard-ready";
@@ -17,7 +18,7 @@ const origin = "http://127.0.0.1:3100";
 async function fixture<T>(operation: (client: Client) => Promise<T>) {
   const manifest = readManifest(), name = process.env.M2_BROWSER_DATABASE;
   if (!manifest.databases.some(row => row.name === name && row.kind === "test" && row.ready)) throw Error("Owned disposable discussion target required");
-  const url = databaseUrl(manifest, name!, "migration"); await assertDatabaseIdentity(url, manifest, "migration"); const client = new Client({ connectionString: url });
+  const url = databaseUrl(manifest, name!, "migration"); await assertDatabaseIdentity(url, manifest, "migration"); const client = new Client(withSessionOptions({ connectionString: url }));
   try { await client.connect(); return await operation(client); } catch { throw Error("Synthetic discussion fixture failed; sensitive diagnostics omitted"); } finally { await client.end(); }
 }
 test.beforeEach(async () => { await fixture(client => client.query('UPDATE "IdentityRateLimit" SET "startedAt"=now()-interval \'16 minutes\'')); });

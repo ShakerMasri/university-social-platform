@@ -1,6 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { withSessionOptions } from "../../src/server/database/session-options";
 import { syntheticTokenFor } from "./synthetic-mail";
 import { readManifest, databaseUrl, assertDatabaseIdentity } from "../../tools/database/targets";
 import { peopleText } from "../../src/i18n/people";
@@ -18,7 +19,7 @@ async function fixture<T>(run: (client: Client) => Promise<T>) {
   const manifest = readManifest(), name = process.env.M2_BROWSER_DATABASE;
   if (!manifest.databases.some(record => record.name === name && record.kind === "test" && record.ready)) throw new Error("Owned disposable people browser target required");
   const url = databaseUrl(manifest, name!, "migration"); await assertDatabaseIdentity(url, manifest, "migration");
-  const client = new Client({ connectionString: url });
+  const client = new Client(withSessionOptions({ connectionString: url }));
   try { await client.connect(); return await run(client); }
   catch { throw new Error("Synthetic people fixture failed; private diagnostics omitted"); }
   finally { await client.end(); }
@@ -79,7 +80,7 @@ for (const locale of ["en", "ar"] as const) {
       await page.reload(); await expect(input).toHaveValue(suggestion);
       // Showing the suggestion creates no profile: nothing is listed until saved.
       expect(await fixture(async client => Number((await client.query('SELECT count(*) FROM "Profile" WHERE "userId"=$1', [id])).rows[0].count))).toBe(0);
-      await page.getByRole("button", { name: identityText[locale].save, exact: true }).focus(); await page.keyboard.press("Enter");
+      await pressWhenReady(page.getByRole("button", { name: identityText[locale].save, exact: true }));
       await expect(page.locator("#identity-feedback")).toHaveText(identityText[locale].saved); await fits(page);
       const response = await other.request.get(`/api/people?q=${encodeURIComponent(suggestion)}`);
       expect(response.status()).toBe(200); expect(response.headers()["cache-control"]).toBe("private, no-store");
