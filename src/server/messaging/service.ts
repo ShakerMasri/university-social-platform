@@ -11,7 +11,8 @@ import { canAppendMessage, conversationCursor, conversationCursorInput, decideMe
 type Transaction = Prisma.TransactionClient;
 type Target = { directoryId: string } | { conversationId: string };
 export class MessagingError extends Error {
-  constructor(public readonly status: 401 | 403 | 404 | 409) { super("Messaging unavailable"); }
+  readonly status: 401 | 403 | 404 | 409;
+  constructor(status: 401 | 403 | 404 | 409) { super("Messaging unavailable"); this.status = status; }
 }
 const unavailable = () => new MessagingError(404);
 const isParticipant = (row: DirectConversation, actorId: string) => row.firstId === actorId || row.secondId === actorId;

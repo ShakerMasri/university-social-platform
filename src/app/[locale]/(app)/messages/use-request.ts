@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export class MessageHTTPError extends Error { constructor(public readonly status: number) { super("Messaging request failed"); } }
+export class MessageHTTPError extends Error { readonly status: number; constructor(status: number) { super("Messaging request failed"); this.status = status; } }
 // Read afresh after each await; visibility is external mutable browser state.
 const pageIsHidden = () => document.visibilityState === "hidden";
 // A response remains obsolete after unmount, tab departure or a later request,

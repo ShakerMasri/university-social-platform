@@ -9,7 +9,8 @@ export const notificationPreviewSize = 5;
 
 /** A failed request, with the HTTP status when there was a response. */
 export class NotificationRequestError extends Error {
-  constructor(readonly status: number | null) { super("Notification request failed"); }
+  readonly status: number | null;
+  constructor(status: number | null) { super("Notification request failed"); this.status = status; }
 }
 
 /** The newest page of the viewer's notifications. */

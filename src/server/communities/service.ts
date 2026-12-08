@@ -7,7 +7,8 @@ import { listReadTime } from "./clock.ts";
 import { communityId, communityInput, communityPageSize, membershipInput, membershipLimit } from "./policy.ts";
 
 export class CommunityError extends Error {
-  constructor(public readonly status: 401 | 403 | 404 | 409 | 429) { super("Community operation unavailable"); }
+  readonly status: 401 | 403 | 404 | 409 | 429;
+  constructor(status: 401 | 403 | 404 | 409 | 429) { super("Community operation unavailable"); this.status = status; }
 }
 type Transaction = Prisma.TransactionClient;
 export type MembershipStatusFilter = "PENDING" | "MEMBER";
