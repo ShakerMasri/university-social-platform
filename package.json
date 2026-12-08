@@ -59,6 +59,8 @@
     "db:validate:evidence-ranking": "node tools/database/local.mts evidence-ranking-holdout",
     "db:experiment:evidence-comments": "node tools/database/local.mts evidence-comment-selection",
     "db:test:feed": "node tools/database/local.mts feed-test",
+    "db:clean-tests": "node tools/database/local.mts clean-tests",
+    "db:clean-tests:remove": "node tools/database/local.mts clean-tests-remove",
     "db:cleanup": "node tools/database/local.mts cleanup",
     "preview:local": "node tools/database/local.mts preview",
     "preview:stop": "node tools/database/local.mts preview-stop",

@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, unlinkSync, rmdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, unlinkSync, rmdirSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, resolve } from "node:path";
 import { Client } from "pg";
@@ -8,6 +8,17 @@ import { sessionOptions, withSessionOptions } from "../../src/server/database/se
 import { localPreviewPort } from "../../src/server/identity/local-policy.ts";
 import { previewIsInactive, recoverStalePreview, stopPreview } from "../identity/preview-control.ts";
 import { composeEnvironment, validateComposeConfig } from "./compose.ts";
+import { runChild, stopAllChildren } from "./child-runs.ts";
+import { RunInterrupts } from "./interrupts.ts";
+import {
+  assertLocalDockerContext, assertNoAmbientDockerHost, assertOwnedContainer, assertOwnedVolume, type ContainerInspect, type VolumeInspect,
+} from "./owned-resources.ts";
+import { operationalFiles, removeLocalSetup } from "./setup-removal.ts";
+import { acquireRunLock, commandLine, describeRunLock, liveLockHint, lockedCommands, processExists, readRunLock } from "./run-lock.ts";
+import {
+  browserRegistrationFile, decideCleanup, disposableStamp, identityCheckRequired, nothingRemoved, refuseLeftoverCleanup, refuseRecord, registrationFiles, developmentDatabaseChecks,
+  judgeBrowserRegistration, stopProcessCommand, type DatabaseFacts,
+} from "./test-cleanup.ts";
 import {
   assertDatabaseIdentity, databaseUrl, image, manifestPath, readManifest, validateManifest, windowsFeedQaDocker,
   type LocalManifest, type DatabaseRecord,
@@ -16,6 +27,42 @@ import {
 const localDirectory = dirname(manifestPath);
 const composeFile = resolve("compose.m1b.yaml");
 const bootstrapRole = "usp_m1b_bootstrap";
+const runLockPath = resolve(localDirectory, "run.lock");
+
+// Ctrl+C (or a closing console) must not end the process before the finally
+// blocks remove this run's test databases. Handled only while the run lock is
+// held (interrupts.ts); manual QA and the dev/preview server keep their own.
+// Test children run without blocking (child-runs.ts), so the handler runs at
+// once and stops their whole process tree; the waiting step then returns.
+const interrupts = new RunInterrupts({ stopChildren: stopAllChildren, exit: code => process.exit(code), log: message => console.error(message) });
+const stopIfInterrupted = () => interrupts.stopIfInterrupted();
+
+// Only around steps that create test databases; re-entrant within one process.
+let runLockDepth = 0, releaseRunLock: (() => void) | null = null;
+// Set when taking the lock replaced a stale one (acquireRunLock() logs exactly then).
+let staleRunLockReplaced = false;
+// Test records already in the manifest when the lock was taken: anything else
+// left at the end was this run's and was not removed.
+let testRecordsBeforeRun: Set<string> | null = null;
+async function withRunLock<T>(command: string, run: () => Promise<T>): Promise<T> {
+  if (runLockDepth === 0) {
+    releaseRunLock = acquireRunLock(runLockPath, command, { log: message => { staleRunLockReplaced = true; console.log(message); } });
+    testRecordsBeforeRun = new Set(readManifest().databases.filter(d => d.kind === "test").map(d => d.name));
+    interrupts.install();
+  }
+  runLockDepth++;
+  try { return runLockDepth === 1 ? await interrupts.runToEnd(run) : await run(); }
+  finally {
+    runLockDepth--;
+    if (runLockDepth === 0) { interrupts.uninstall(); releaseRunLock?.(); releaseRunLock = null; }
+  }
+}
+function leftoverRunRecords(): string[] | null {
+  if (!testRecordsBeforeRun) return [];
+  const before = testRecordsBeforeRun;
+  try { return readManifest().databases.filter(d => d.kind === "test" && !before.has(d.name)).map(d => d.name); }
+  catch { return null; }
+}
 
 function execute(command: string, args: string[], input?: string, env = process.env) {
   const result = spawnSync(command, args, { input, env, encoding: "utf8", windowsHide: true });
@@ -40,23 +87,21 @@ function save(m: LocalManifest) {
   writeFileSync(manifestPath, JSON.stringify(m, null, 2), { mode: 0o600 });
 }
 
-function removeOperationalFiles() {
+function removeOperationalFiles(options: { runLock?: boolean } = {}) {
   if (localDirectory !== resolve(".cache/m1b")) throw new Error("Local cleanup path mismatch");
-  for (const file of ["bootstrap-password", "compose.env", "manifest.json"]) unlinkSync(resolve(localDirectory, file));
+  for (const file of operationalFiles) unlinkSync(resolve(localDirectory, file));
+  // db:cleanup holds the run lock itself; it goes last, just before the directory.
+  if (options.runLock && existsSync(runLockPath)) unlinkSync(runLockPath);
   rmdirSync(localDirectory);
 }
 
+// Read-only docker commands; the checks are pure (owned-resources.ts).
 function localDocker(m?: LocalManifest) {
-  if (process.env.DOCKER_HOST) throw new Error("Ambient DOCKER_HOST is not allowed for this local setup");
+  assertNoAmbientDockerHost(process.env.DOCKER_HOST);
   const dockerContext = execute("docker", ["context", "show"]).trim();
-  const dockerEndpoint = JSON.parse(execute("docker", ["context", "inspect", dockerContext,
+  const dockerEndpoint: unknown = JSON.parse(execute("docker", ["context", "inspect", dockerContext,
     "--format", "{{json .Endpoints.docker.Host}}"]));
-  if (!/^[a-zA-Z0-9_.-]+$/.test(dockerContext) ||
-    !["npipe:////./pipe/dockerDesktopLinuxEngine", "npipe:////./pipe/docker_engine", "unix:///var/run/docker.sock"].includes(dockerEndpoint) ||
-    (m && (dockerContext !== m.dockerContext || dockerEndpoint !== m.dockerEndpoint))) {
-    throw new Error("Refusing a changed or nonlocal Docker context");
-  }
-  return { dockerContext, dockerEndpoint: dockerEndpoint as string };
+  return assertLocalDockerContext(dockerContext, dockerEndpoint, m);
 }
 
 // PostgreSQL cannot parameterize identifiers in CREATE/DROP/GRANT statements.
@@ -81,27 +126,9 @@ function psql(m: LocalManifest, database: string, sql: string) {
 function verifyResources(m: LocalManifest) {
   validateManifest(m);
   localDocker(m);
-  const containers = JSON.parse(execute("docker", ["inspect", "--type", "container", m.container])) as {
-    Id: string; Config: { Image: string; Labels: Record<string, string> };
-    Mounts: { Type: string; Name: string; Destination: string }[];
-    HostConfig: { PortBindings: Record<string, { HostIp: string; HostPort: string }[]> };
-  }[];
-  const c = containers[0];
-  const binding = c?.HostConfig.PortBindings["5432/tcp"];
-  if (containers.length !== 1 || c.Config.Image !== m.image ||
-    c.Config.Labels["edu.usp.m1b.owner"] !== m.owner ||
-    c.Config.Labels["com.docker.compose.project"] !== m.project ||
-    c.Config.Labels["com.docker.compose.service"] !== "postgres" ||
-    (m.containerId && c.Id !== m.containerId) ||
-    binding?.length !== 1 || binding[0].HostIp !== "127.0.0.1" || binding[0].HostPort !== String(m.port) ||
-    !c.Mounts.some((mount) => mount.Type === "volume" && mount.Name === m.volume && mount.Destination === "/var/lib/postgresql")) {
-    throw new Error("Container ownership or target mismatch");
-  }
-  const [volume] = JSON.parse(execute("docker", ["volume", "inspect", m.volume])) as { Labels: Record<string, string> }[];
-  if (volume.Labels["edu.usp.m1b.owner"] !== m.owner || volume.Labels["com.docker.compose.project"] !== m.project) {
-    throw new Error("Volume ownership mismatch");
-  }
-  return c.Id;
+  const id = assertOwnedContainer(m, JSON.parse(execute("docker", ["inspect", "--type", "container", m.container])) as ContainerInspect[]);
+  assertOwnedVolume(m, JSON.parse(execute("docker", ["volume", "inspect", m.volume])) as VolumeInspect[]);
+  return id;
 }
 
 async function ensurePortFree(port: number, label = "Project-local PostgreSQL") {
@@ -132,13 +159,15 @@ function initializeRoles(m: LocalManifest) {
 }
 
 async function createDatabase(m: LocalManifest, record: DatabaseRecord) {
+  await stopIfInterrupted();
   verifyResources(m);
   // Refuse any existing name; a partial setup is never silently adopted or reset.
   if (psql(m, "postgres", `SELECT datname FROM pg_database WHERE datname = ${sqlLiteral(record.name)};`).trim()) {
     throw new Error("Refusing to adopt an existing database");
   }
   psql(m, "postgres", `CREATE DATABASE ${identifier(record.name)} OWNER ${identifier(bootstrapRole)}
-    TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE 'PG_UNICODE_FAST';
+    TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE 'PG_UNICODE_FAST';${record.kind === "test" ? `
+    COMMENT ON DATABASE ${identifier(record.name)} IS ${sqlLiteral(disposableStamp)};` : ""}
     REVOKE ALL ON DATABASE ${identifier(record.name)} FROM PUBLIC;
     GRANT CONNECT ON DATABASE ${identifier(record.name)} TO ${identifier(m.migrationRole)}, ${identifier(m.runtimeRole)};`);
   psql(m, record.name, `REVOKE ALL ON SCHEMA public FROM PUBLIC;
@@ -156,6 +185,7 @@ async function createDatabase(m: LocalManifest, record: DatabaseRecord) {
 }
 
 async function migrate(m: LocalManifest, name: string) {
+  await stopIfInterrupted();
   verifyResources(m);
   const url = databaseUrl(m, name, "migration");
   await assertDatabaseIdentity(url, m, "migration");
@@ -210,15 +240,65 @@ async function migrate(m: LocalManifest, name: string) {
   console.log(`Reviewed migration history applied: ${name}`);
 }
 
+// Read-only facts for the cleanup decision, from the verified owned container.
+function readDatabaseFacts(m: LocalManifest, name: string): DatabaseFacts {
+  verifyResources(m);
+  const row = psql(m, "postgres", `SELECT json_build_object('stamp', shobj_description(oid, 'pg_database'))::text
+    FROM pg_database WHERE datname = ${sqlLiteral(name)};`).trim();
+  if (!row) return { exists: false, stamp: null, marker: null, tables: 0, connections: 0 };
+  const { stamp } = JSON.parse(row) as { stamp: string | null };
+  const tables = Number(psql(m, name, `SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relkind IN ('r', 'p') AND n.nspname NOT IN ('pg_catalog', 'information_schema');`).trim());
+  // The guard table must be checked first: a query naming a missing table fails to parse.
+  const hasGuard = psql(m, name, "SELECT to_regclass('__m1b.guard') IS NOT NULL;").trim() === "t";
+  const markerRow = hasGuard ? psql(m, name, "SELECT json_build_object('owner', owner, 'database', database)::text FROM __m1b.guard;").trim() : "";
+  const marker = markerRow ? JSON.parse(markerRow) as { owner: string; database: string } : null;
+  // Counted last, after this function's own sessions to the database have closed.
+  // Client sessions only: autovacuum and other background workers do not block a DROP.
+  const connections = Number(psql(m, "postgres", `SELECT count(*) FROM pg_stat_activity
+    WHERE datname = ${sqlLiteral(name)} AND backend_type = 'client backend' AND pid <> pg_backend_pid();`).trim());
+  if (!Number.isInteger(tables) || !Number.isInteger(connections)) throw new Error("Could not read the test database's state");
+  return { exists: true, stamp, marker, tables, connections };
+}
+
+// The only place that drops a database. Every test database, whether this run's
+// own or a leftover, goes through the same five development-database checks
+// (tools/database/test-cleanup.ts) after the container check.
 async function removeTestDatabase(m: LocalManifest, record: DatabaseRecord) {
   verifyResources(m);
-  if (record.kind !== "test" || !m.databases.includes(record)) throw new Error("Refusing non-test database cleanup");
-  await assertDatabaseIdentity(databaseUrl(m, record.name, "migration"), m, "migration");
+  // Refuse the development record (and any non-test record) before any SQL.
+  const recordRefusal = refuseRecord(m, record);
+  if (recordRefusal) throw new Error(`Refusing to remove ${record.name}: ${recordRefusal}`);
+  // One read of the facts serves both steps below, so a database that is gone
+  // when the identity check is skipped is also gone for the decision: without
+  // the check, only the manifest record can go, never a database.
+  const facts = readDatabaseFacts(m, record.name);
+  if (identityCheckRequired(record, facts)) await assertDatabaseIdentity(databaseUrl(m, record.name, "migration"), m, "migration");
+  const decision = decideCleanup(m, record, facts);
+  if (decision.action === "refuse") throw new Error(`Refusing to remove ${record.name}: ${decision.reason}`);
   // No FORCE: lingering connections cause a failure, not destructive termination.
-  psql(m, "postgres", `DROP DATABASE ${identifier(record.name)};`);
+  if (decision.action === "drop") psql(m, "postgres", `DROP DATABASE ${identifier(record.name)};`);
   m.databases = m.databases.filter((d) => d !== record);
   save(m);
-  console.log(`Removed owned disposable database: ${record.name}`);
+  console.log(decision.action === "drop" ? `Removed owned disposable database: ${record.name}` : `Removed manifest record ${record.name} (${decision.reason})`);
+}
+
+// For a run's finally block: remove each of its own records, finished or not,
+// and keep going after a failure so one problem does not strand the others.
+// Tracked, so an interrupted run says "removed" only when every cleanup finished.
+async function discardRunDatabases(m: LocalManifest, records: DatabaseRecord[]) {
+  await interrupts.trackCleanup(async () => {
+    const failed: string[] = [];
+    for (const record of records) {
+      if (!m.databases.includes(record)) continue; // never registered, or already removed
+      try { await removeTestDatabase(m, record); }
+      catch (error) {
+        failed.push(record.name);
+        console.error(error instanceof Error ? error.message : "Test database cleanup failed");
+      }
+    }
+    if (failed.length) throw new Error(`Test database cleanup incomplete (${failed.join(", ")}); check with npm run db:clean-tests`);
+  });
 }
 
 async function reviewMigration(m: LocalManifest) {
@@ -244,7 +324,7 @@ async function reviewMigration(m: LocalManifest) {
       throw new Error("Current Prisma schema differs from replayed migration history; inspect SQL before proceeding");
     }
     console.log("Complete migration history matches current Prisma tables/indexes/foreign keys; custom SQL checks reviewed separately");
-  } finally { if (record.ready) await removeTestDatabase(m, record); }
+  } finally { await discardRunDatabases(m, [record]); }
 }
 
 async function setup(feedQaWindowsSnapshot?: string) {
@@ -311,14 +391,12 @@ async function test(m: LocalManifest) {
       await createDatabase(m, record);
       if (index < 2 || index === 9 || index === 12) await migrate(m, record.name);
     }
-    const result = spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", "--config", "vitest.database.config.mjs"], {
+    const result = await runChild(["node_modules/vitest/vitest.mjs", "run", "--config", "vitest.database.config.mjs"], {
       env: { ...process.env, M1B_TEST_DATABASE: records[0].name, M1B_REPLAY_DATABASE: records[1].name,
         M1B_UPGRADE_DATABASE: records[2].name, M2_UPGRADE_DATABASE: records[3].name, M3_UPGRADE_DATABASE: records[4].name, M3_POSTS_UPGRADE_DATABASE: records[5].name, M3_COMMENTS_UPGRADE_DATABASE: records[6].name, M3_VOTES_UPGRADE_DATABASE: records[7].name, M3_NOTIFICATIONS_UPGRADE_DATABASE: records[8].name, M4_ARCHIVE_DATABASE: records[9].name, M4_PEOPLE_UPGRADE_DATABASE: records[10].name, M4_MESSAGING_UPGRADE_DATABASE: records[11].name, M4_FEED_DATABASE: records[12].name, M5_VISITS_UPGRADE_DATABASE: records[13].name, M6_SAVED_UPGRADE_DATABASE: records[14].name, M7_COMMUNITY_KEY_UPGRADE_DATABASE: records[15].name },
-      encoding: "utf8", windowsHide: true,
     });
-    process.stdout.write(result.stdout ?? "");
-    process.stderr.write(result.stderr ?? "");
     if (result.error || result.status !== 0) throw new Error("Disposable PostgreSQL tests failed");
+    await stopIfInterrupted();
     // Reapply to the populated first DB, and prove its synthetic records survive.
     const url = databaseUrl(m, records[0].name, "runtime");
     await assertDatabaseIdentity(url, m, "runtime");
@@ -372,9 +450,7 @@ async function test(m: LocalManifest) {
       console.log("Migration reapplication preserved populated user, community, membership, post, comment and vote records");
     } finally { await client.end(); }
   } finally {
-    for (const record of records) {
-      if (record.ready) await removeTestDatabase(m, record);
-    }
+    await discardRunDatabases(m, records);
   }
 }
 
@@ -411,20 +487,19 @@ async function evidenceTest(m: LocalManifest, mode: keyof typeof evidenceTestFil
     console.log(`Fresh evidence target identity, restricted roles and schema verified: ${record.name}`);
     const evaluate = mode === "quality" || mode === "query-preparation" || mode === "query-holdout";
     const file = evidenceTestFiles[mode];
-    const result = spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", "--config", "vitest.database.config.mjs", file], {
+    const result = await runChild(["node_modules/vitest/vitest.mjs", "run", "--config", "vitest.database.config.mjs", file], {
       env: { ...process.env, M5_EVIDENCE_DATABASE: record.name, M5_EVIDENCE_EVALUATION: evaluate ? "1" : "0",
         M5_QUERY_PREPARATION_EXPERIMENT: mode === "query-preparation" ? "1" : "0",
         M5_RANKING_EXPERIMENT: mode === "ranking" || mode === "ranking-security" ? "1" : "0",
         M5_RANKING_SECURITY_ONLY: mode === "ranking-security" ? "1" : "0",
         M5_RANKING_HOLDOUT: mode === "ranking-holdout" ? "1" : "0",
         M5_COMMENT_SELECTION: mode === "comment-selection" ? "1" : "0",
-        M5_QUERY_HOLDOUT_VALIDATION: mode === "query-holdout" ? "1" : "0" }, encoding: "utf8", windowsHide: true,
+        M5_QUERY_HOLDOUT_VALIDATION: mode === "query-holdout" ? "1" : "0" },
     });
-    process.stdout.write(result.stdout ?? ""); process.stderr.write(result.stderr ?? "");
-    if (result.error || result.status !== 0) throw new Error("Focused evidence PostgreSQL tests failed");
+    if (result.error || result.status !== 0) throw new Error("Focused evidence PostgreSQL tests failed"); await stopIfInterrupted();
   } finally {
-    if (record.ready) await removeTestDatabase(m, record);
     if (existsSync(output)) unlinkSync(output);
+    await discardRunDatabases(m, [record]);
   }
 }
 
@@ -441,12 +516,11 @@ async function feedTest(m: LocalManifest) {
     execute(process.execPath, ["node_modules/prisma/build/index.js", "migrate", "diff", "--from-config-datasource", "--to-schema", "prisma/schema.prisma", "--script", "--output", output], undefined,
       { ...process.env, M1B_MIGRATION_URL: databaseUrl(m, record.name, "migration"), PRISMA_HIDE_UPDATE_MESSAGE: "1", CHECKPOINT_DISABLE: "1" });
     if (readFileSync(output, "utf8").replace(/^--.*$/gm, "").trim()) throw new Error("Feed target schema mismatch");
-    const result = spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", "--config", "vitest.database.config.mjs", "tests/database/feed.test.ts"], {
-      env: { ...process.env, M4_FEED_DATABASE: record.name }, encoding: "utf8", windowsHide: true,
+    const result = await runChild(["node_modules/vitest/vitest.mjs", "run", "--config", "vitest.database.config.mjs", "tests/database/feed.test.ts"], {
+      env: { ...process.env, M4_FEED_DATABASE: record.name },
     });
-    process.stdout.write(result.stdout ?? ""); process.stderr.write(result.stderr ?? "");
-    if (result.error || result.status !== 0) throw new Error("Feed PostgreSQL tests failed");
-  } finally { if (record.ready) await removeTestDatabase(m, record); }
+    if (result.error || result.status !== 0) throw new Error("Feed PostgreSQL tests failed"); await stopIfInterrupted();
+  } finally { await discardRunDatabases(m, [record]); }
 }
 
 async function manualQa(m: LocalManifest, operation: "start" | "status" | "stop", feed?: { snapshot: string; fixture?: "empty" | "seeded"; windows?: true }) {
@@ -606,23 +680,20 @@ async function identityBrowserGroup(m: LocalManifest, group: "empty" | "main" | 
   try {
     await createDatabase(m, record);
     await migrate(m, record.name);
-    const result = spawnSync(process.execPath, ["tools/testing/run-playwright.mts", "test", ...testArguments], {
+    const result = await runChild(["tools/testing/run-playwright.mts", "test", ...testArguments], {
       env: { ...process.env, M2_IDENTITY_E2E: "1", M2_BROWSER_GROUP: group, M2_BROWSER_DATABASE: record.name },
-      // The opt-in manual helper prints instructions before each Inspector pause.
-      // Buffered output would hide them until the session had already ended.
-      ...(process.env.USP_MANUAL_REVIEW === "1" && !process.env.CI ? { stdio: "inherit" as const } : {}),
-      encoding: "utf8", windowsHide: true,
+      // The opt-in manual helper pauses in the Playwright Inspector and needs the console.
+      inheritStdio: process.env.USP_MANUAL_REVIEW === "1" && !process.env.CI,
     });
-    process.stdout.write(result.stdout ?? ""); process.stderr.write(result.stderr ?? "");
     if (result.error || result.status !== 0) throw new Error("Identity browser tests failed");
+    await stopIfInterrupted();
   } finally {
     // Do not erase control state or attempt a drop while an application remains.
     if (zoomOnly) await ensurePortFree(3100, "Zoom browser shutdown; inspect resources before retrying");
     if (existsSync(controlPath)) {
       removeBrowserControl(controlPath, record.name);
     }
-    if (record.ready) await removeTestDatabase(m, record);
-    else if (zoomOnly) console.error(`Zoom provisioning incomplete; inspect manifest entry ${record.name}. No unverified database was removed.`);
+    await discardRunDatabases(m, [record]);
   }
 }
 
@@ -690,7 +761,8 @@ async function preview(m: LocalManifest, development = false) {
   if (!record) throw new Error("Ready owned development database required");
   await resumePreviewDatabase(m);
   await assertDatabaseIdentity(databaseUrl(m, record.name, "runtime"), m, "runtime");
-  await reviewMigration(m); await migrate(m, record.name);
+  // Lock only the review's test database, not the long-running server.
+  await withRunLock(development ? "dev (migration review)" : "preview (migration review)", () => reviewMigration(m)); await migrate(m, record.name);
   if (!development) {
     const build = spawnSync(process.execPath, ["node_modules/next/dist/bin/next", "build"], { stdio: "inherit", windowsHide: true, env: { ...process.env, NEXT_TELEMETRY_DISABLED: "1" } });
     if (build.error || build.status !== 0) throw new Error("Preview build failed; run npm run build for diagnostics");
@@ -713,30 +785,37 @@ async function previewCheck(m: LocalManifest, development = false) {
   m.databases.push(record); save(m); const path = resolve(".cache/m2-preview-check.json");
   try {
     await createDatabase(m, record); await migrate(m, record.name);
-    const result = spawnSync(process.execPath, ["tools/testing/run-playwright.mts", "test", "--config", "playwright.preview.config.ts"], { encoding: "utf8", windowsHide: true, env: {
+    const result = await runChild(["tools/testing/run-playwright.mts", "test", "--config", "playwright.preview.config.ts"], { env: {
       ...process.env, USP_PREVIEW_TEST_DATABASE: record.name, USP_LOCAL_PREVIEW_PORT: String(port),
       USP_LOCAL_DEVELOPMENT_CHECK: development ? "1" : "0", NODE_ENV: development ? "development" : "production",
     } });
-    process.stdout.write(result.stdout ?? ""); process.stderr.write(result.stderr ?? "");
     if (result.error || result.status !== 0) throw new Error("Local preview browser checks failed");
+    await stopIfInterrupted();
   } finally {
     if (existsSync(path)) removePreviewControl(path, record.name);
-    if (record.ready) await removeTestDatabase(m, record);
+    await discardRunDatabases(m, [record]);
   }
 }
 
+// Deletes this whole setup on purpose, development data included. The order
+// (every refusal before the first destructive step) is in setup-removal.ts.
 async function cleanup(m: LocalManifest) {
-  if (existsSync(resolve(".cache/m2-preview.json")) || existsSync(resolve(".cache/m2-preview-check.json"))) throw new Error("Stop the owned local preview before database cleanup; use npm run preview:stop");
-  verifyResources(m);
-  for (const record of m.databases) {
-    if (!record.ready) throw new Error("Incomplete database setup requires inspection; automatic cleanup refused");
-    await assertDatabaseIdentity(databaseUrl(m, record.name, "migration"), m, "migration");
-  }
-  execute("docker", ["stop", m.container]);
-  execute("docker", ["rm", m.container]);
-  execute("docker", ["volume", "rm", m.volume]);
-  // Remove only known operational files beneath the checked project-local directory.
-  removeOperationalFiles();
+  await removeLocalSetup({
+    // A live run refuses, a stale lock is replaced; the lock goes with the operational files.
+    takeRunLock: () => acquireRunLock(runLockPath, "cleanup"),
+    registrationsPresent: () => registrationFiles.filter(path => existsSync(resolve(path))),
+    localDirectory: { path: localDirectory, expected: resolve(".cache/m1b"), files: () => readdirSync(localDirectory) },
+    verifyOwnedResources: () => { verifyResources(m); },
+    records: m.databases,
+    checkIdentity: record => assertDatabaseIdentity(databaseUrl(m, record.name, "migration"), m, "migration"),
+    destroy: () => {
+      execute("docker", ["stop", m.container]);
+      execute("docker", ["rm", m.container]);
+      execute("docker", ["volume", "rm", m.volume]);
+      // Remove only known operational files beneath the checked project-local directory.
+      removeOperationalFiles({ runLock: true });
+    },
+  });
   console.log(`Removed only owned container ${m.container} and volume ${m.volume}; Docker Desktop remains running`);
 }
 
@@ -753,7 +832,6 @@ async function guardCheck(m: LocalManifest) {
   };
   m.databases.push(record);
   save(m);
-  await createDatabase(m, record);
   const url = databaseUrl(m, record.name, "runtime");
   const restore = () => psql(m, record.name, `DELETE FROM __m1b.guard;
     INSERT INTO __m1b.guard (owner, database) VALUES (${sqlLiteral(m.owner)}, ${sqlLiteral(record.name)});`);
@@ -763,6 +841,7 @@ async function guardCheck(m: LocalManifest) {
     if (!rejected) throw new Error("Identity guard accepted an invalid marker");
   };
   try {
+    await createDatabase(m, record);
     psql(m, record.name, "UPDATE __m1b.guard SET owner = 'wrong';");
     await expectRejection();
     restore();
@@ -783,9 +862,175 @@ async function guardCheck(m: LocalManifest) {
     console.log("Real database guards rejected mismatched/missing markers; runtime DDL and marker writes were denied");
   } finally {
     // Restore only this run's marker so exact, ownership-checked cleanup remains possible.
-    restore();
-    await removeTestDatabase(m, record);
+    if (record.ready) restore();
+    await discardRunDatabases(m, [record]);
   }
+  await cleanupGuardCheck(m);
+}
+
+function expectRefusal(label: string, reason: string | null) {
+  if (!reason) throw new Error(`Cleanup guard check failed: ${label} was accepted`);
+  console.log(`  refused: ${label} (${reason})`);
+}
+
+// Real-database checks for the leftover cleanup (P3-13). The development
+// database is only read here; every database this creates is a new test record.
+async function cleanupGuardCheck(m: LocalManifest) {
+  verifyResources(m);
+  const development = m.databases.find(d => d.kind === "development");
+  if (!development) throw new Error("The development database record is missing");
+  // 1. Each of the five checks refuses the real development database on its own.
+  const before = readDatabaseFacts(m, development.name);
+  if (!before.exists) throw new Error("The development database does not exist");
+  console.log(`Development database ${development.name}: each check alone, on its real record and state:`);
+  for (const [name, check] of Object.entries(developmentDatabaseChecks)) expectRefusal(name, check(m, development, before));
+  let fullPath: string | null = null;
+  try { await removeTestDatabase(m, development); } catch (error) { fullPath = error instanceof Error ? error.message : "refused"; }
+  expectRefusal("the full removal path", fullPath);
+  const after = readDatabaseFacts(m, development.name), stored = readManifest();
+  if (JSON.stringify({ ...before, connections: 0 }) !== JSON.stringify({ ...after, connections: 0 }) ||
+    !m.databases.includes(development) || !stored.databases.some(d => d.kind === "development" && d.name === development.name && d.ready)) {
+    throw new Error("Cleanup guard check failed: the development database or its record changed");
+  }
+  console.log("Development database, marker, stamp, table count and manifest record unchanged");
+
+  const newRecord = (): DatabaseRecord => ({ name: `usp_m1b_${m.owner}_test_${randomBytes(6).toString("hex")}`, kind: "test", ready: false });
+  const exists = (name: string) => psql(m, "postgres", `SELECT 1 FROM pg_database WHERE datname = ${sqlLiteral(name)};`).trim() === "1";
+  // Simulates a run killed part-way through createDatabase().
+  const createBare = (record: DatabaseRecord, stamp: boolean) => psql(m, "postgres", `CREATE DATABASE ${identifier(record.name)} OWNER ${identifier(bootstrapRole)} TEMPLATE template0;${stamp ? `
+    COMMENT ON DATABASE ${identifier(record.name)} IS ${sqlLiteral(disposableStamp)};` : ""}`);
+  const records: DatabaseRecord[] = [];
+  const register = () => { const record = newRecord(); records.push(record); m.databases.push(record); save(m); return record; };
+  try {
+    // 2. A test database whose marker names the development database is refused.
+    const tampered = register();
+    await createDatabase(m, tampered);
+    psql(m, tampered.name, `UPDATE __m1b.guard SET database = ${sqlLiteral(development.name)};`);
+    const decision = decideCleanup(m, tampered, readDatabaseFacts(m, tampered.name));
+    expectRefusal("a test database whose marker names the development database", decision.action === "refuse" ? decision.reason : null);
+    let removal: string | null = null;
+    try { await removeTestDatabase(m, tampered); } catch (error) { removal = error instanceof Error ? error.message : "refused"; }
+    expectRefusal("removing that database", removal);
+    if (!exists(tampered.name)) throw new Error("Cleanup guard check failed: the tampered database was dropped");
+    psql(m, tampered.name, `UPDATE __m1b.guard SET database = ${sqlLiteral(tampered.name)};`);
+    // 3. A record whose database was never created: only the record goes.
+    const recordOnly = register();
+    await removeTestDatabase(m, recordOnly);
+    if (m.databases.includes(recordOnly) || readManifest().databases.some(d => d.name === recordOnly.name)) throw new Error("Cleanup guard check failed: record-only leftover kept");
+    // 3b. A ready record whose database is already gone (a kill during the final
+    // DROP): only its record goes; every other database and record is unchanged.
+    // Dropped through removeTestDatabase(), the single drop path; then its ready
+    // record is put back, as a kill after the DROP and before save(m) leaves it.
+    const gone = register();
+    await createDatabase(m, gone);
+    await removeTestDatabase(m, gone);
+    m.databases.push(gone); save(m);
+    const databaseNames = () => psql(m, "postgres", "SELECT datname FROM pg_database ORDER BY datname;").trim();
+    const othersBefore = { databases: databaseNames(), records: JSON.stringify(readManifest().databases.filter(d => d.name !== gone.name)) };
+    if (!gone.ready || exists(gone.name)) throw new Error("Cleanup guard check failed: the gone ready record was not set up");
+    await removeTestDatabase(m, gone);
+    if (m.databases.includes(gone) || readManifest().databases.some(d => d.name === gone.name)) throw new Error("Cleanup guard check failed: the record of a gone ready database was kept");
+    if (databaseNames() !== othersBefore.databases || JSON.stringify(readManifest().databases) !== othersBefore.records) {
+      throw new Error("Cleanup guard check failed: forgetting a gone database's record changed another database or record");
+    }
+    // 4–5. Killed after CREATE DATABASE (with and without the stamp): empty, no marker, dropped.
+    for (const stamp of [true, false]) {
+      const bare = register(); createBare(bare, stamp);
+      await removeTestDatabase(m, bare);
+      if (exists(bare.name) || m.databases.includes(bare)) throw new Error("Cleanup guard check failed: empty leftover kept");
+    }
+    // 6. A database with a table but no marker is refused.
+    const unmarked = register(); createBare(unmarked, true);
+    psql(m, unmarked.name, "CREATE TABLE public.leftover (id integer);");
+    let unmarkedRemoval: string | null = null;
+    try { await removeTestDatabase(m, unmarked); } catch (error) { unmarkedRemoval = error instanceof Error ? error.message : "refused"; }
+    expectRefusal("a database with tables but no marker", unmarkedRemoval);
+    if (!exists(unmarked.name)) throw new Error("Cleanup guard check failed: the unmarked database was dropped");
+    psql(m, unmarked.name, `CREATE SCHEMA __m1b;
+      CREATE TABLE __m1b.guard (singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton), owner text NOT NULL, database text NOT NULL);
+      INSERT INTO __m1b.guard (owner, database) VALUES (${sqlLiteral(m.owner)}, ${sqlLiteral(unmarked.name)});`);
+    console.log("Leftover cleanup: record-only leftovers forgotten (never created, or ready and already dropped; nothing else changed); empty unmarked leftovers dropped; tampered and unmarked non-empty databases refused");
+  } finally {
+    await discardRunDatabases(m, records);
+  }
+}
+
+// npm run db:clean-tests (list only) and db:clean-tests:remove: leftovers from a
+// run that was force-killed. Every removal uses removeTestDatabase().
+async function cleanTests(m: LocalManifest, remove: boolean) {
+  verifyResources(m);
+  // The remove command holds the lock itself (a stale one was replaced to take it).
+  const lock = readRunLock(runLockPath);
+  const nothing = nothingRemoved(remove && staleRunLockReplaced);
+  const refusal = refuseLeftoverCleanup({
+    runLock: remove ? { state: "own" } : lock.state === "free" ? lock : { ...lock, hint: liveLockHint(runLockPath, lock.lock) },
+    registrations: registrationFiles.filter(path => existsSync(resolve(path))),
+    windowsFeedQaManifest: !!m.feedQaWindowsSnapshot,
+  });
+  // Before anything is removed, including a stale browser registration.
+  if (refusal) {
+    const message = `Leftover cleanup refused: ${refusal}. ${nothing}`;
+    if (remove) throw new Error(message);
+    console.log(message);
+    return;
+  }
+  if (!remove && lock.state === "stale") console.log(`Stale run lock (${describeRunLock(lock.lock)}; that process no longer runs this tool). The next run or db:clean-tests:remove replaces it.`);
+  // A browser run's test server left by a force-killed run: remove the file if
+  // the server is gone; if it still runs, say exactly how to stop it.
+  const browserControl = resolve(browserRegistrationFile);
+  if (existsSync(browserControl)) {
+    let control: unknown = null;
+    try { control = JSON.parse(readFileSync(browserControl, "utf8")); } catch { /* judged malformed */ }
+    const verdict = judgeBrowserRegistration(m, control, { exists: processExists, commandLine });
+    if (verdict.state === "live") {
+      const message = [
+        `A leftover browser test server is still running: PID ${verdict.pid}, command: ${verdict.command}`,
+        `Its run is gone. Stop it with: ${stopProcessCommand(verdict.pid)}`,
+        `Then run this command again. ${nothing}`,
+      ].join("\n");
+      if (remove) throw new Error(message);
+      console.log(message);
+      return;
+    }
+    if (verdict.state === "refuse") {
+      const message = `Leftover browser test registration (.cache/m2-browser.json) needs a person to look: ${verdict.reason}. ${nothing}`;
+      if (remove) throw new Error(message);
+      console.log(message);
+      return;
+    }
+    if (remove) {
+      removeBrowserControl(browserControl, (control as { databaseName: string }).databaseName);
+      console.log("Removed a stale browser test registration (.cache/m2-browser.json); its server no longer runs");
+    } else console.log("Would remove a stale browser test registration (.cache/m2-browser.json); its server no longer runs");
+  }
+  const development = m.databases.find(d => d.kind === "development");
+  console.log(`Kept: development database ${development?.name} (never a cleanup target)`);
+  const leftovers = m.databases.filter(d => d.kind === "test");
+  if (!leftovers.length) { console.log("No leftover test databases or records."); return; }
+  if (remove) {
+    // Tracked like a run's own cleanup, so an interrupted removal never says no
+    // cleanup ran. After a Ctrl+C it still finishes the list (each removal is one
+    // DROP and one manifest write), then ends as interrupted: the closing line
+    // says to check for leftovers, never that everything was removed.
+    await interrupts.trackCleanup(async () => {
+      const failed: string[] = [];
+      for (const record of leftovers) {
+        try { await removeTestDatabase(m, record); }
+        catch (error) { failed.push(record.name); console.error(error instanceof Error ? error.message : "Test database cleanup failed"); }
+      }
+      if (failed.length) throw new Error(`Some leftovers were refused and kept: ${failed.join(", ")}`);
+      await stopIfInterrupted();
+    });
+    return;
+  }
+  for (const record of leftovers) {
+    const refusal = refuseRecord(m, record);
+    const decision = refusal ? { action: "refuse" as const, reason: refusal } : decideCleanup(m, record, readDatabaseFacts(m, record.name));
+    console.log(decision.action === "drop" ? `Would drop: ${record.name} (leftover test database)` :
+      decision.action === "forget" ? `Would remove record: ${record.name} (${decision.reason})` :
+      `Refused: ${record.name} (${decision.reason}); needs a person to look`);
+  }
+  console.log("Nothing was changed. Run npm run db:clean-tests:remove to remove the leftovers listed above.");
 }
 
 try {
@@ -807,59 +1052,69 @@ try {
   else if (["feed-windows-setup", "feed-windows-empty", "feed-windows-seeded", "feed-windows-status", "feed-windows-stop", "feed-windows-cleanup"].includes(command)) await windowsFeedManualQa(command);
   else {
     const m = readOrdinaryManifest();
-    if (command === "migrate") {
-      await reviewMigration(m);
-      await migrate(m, m.databases.find((d) => d.kind === "development")!.name);
-    }
-    else if (command === "preview-stop") {
-      verifyResources(m); const record = m.databases.find(record => record.kind === "development" && record.ready);
-      if (!record) throw new Error("Owned development preview required");
-      await stopPreview(m, record);
-      console.log("Owned local interactive server stopped; development data retained");
-    }
-    else if (command === "preview-check" || command === "development-check") { await reviewMigration(m); await previewCheck(m, command === "development-check"); }
-    else if (command === "review") await reviewMigration(m);
-    else if (command === "feed-test") await feedTest(m);
-    else if (command === "feed-browser") await identityBrowserGroup(m, "feed");
-    else if (command === "test") {
-      await reviewMigration(m);
-      await test(m);
-    }
-    else if (command === "evidence-test") await evidenceTest(m);
-    else if (command === "evidence-questions") await evidenceTest(m, "questions");
-    else if (command === "evidence-evaluate") await evidenceTest(m, "quality");
-    else if (command === "evidence-query-experiment") await evidenceTest(m, "query-preparation");
-    else if (command === "evidence-query-holdout") await evidenceTest(m, "query-holdout");
-    else if (command === "evidence-ranking") await evidenceTest(m, "ranking");
-    else if (command === "evidence-ranking-security") await evidenceTest(m, "ranking-security");
-    else if (command === "evidence-ranking-holdout") await evidenceTest(m, "ranking-holdout");
-    else if (command === "evidence-comment-selection") await evidenceTest(m, "comment-selection");
-    else if (command === "manual-qa") await manualQa(m, "start");
-    else if (command === "manual-qa-status") await manualQa(m, "status");
-    else if (command === "manual-qa-stop") await manualQa(m, "stop");
-    else if (command === "identity-browser") { await reviewMigration(m); await identityBrowser(m); }
-    // Replay the already-reviewed history only on the new focused browser target.
-    else if (command === "zoom-browser") await identityBrowserGroup(m, "zoom");
-    else if (command === "components-browser") await identityBrowserGroup(m, "components");
-    else if (command === "shell-browser") await identityBrowserGroup(m, "shell");
-    else if (command === "focus-browser") await identityBrowserGroup(m, "focus");
-    else if (command === "messaging-browser") { await reviewMigration(m); await identityBrowserGroup(m, "messaging"); }
-    else if (command === "messaging-restart-check") await restartMessagingDatabase(m);
-    else if (command === "cleanup") await cleanup(m);
-    else if (command === "guard-check") await guardCheck(m);
-    else if (command === "status") {
-      verifyResources(m);
-      for (const record of m.databases) await assertDatabaseIdentity(databaseUrl(m, record.name, "runtime"), m, "runtime");
-      console.log(`Owned local PostgreSQL: ${m.container}; port ${m.port}; databases: ${m.databases.map((d) => d.name).join(", ")}`);
-    } else if (command === "resume") {
-      verifyResources(m);
-      await resumePreviewDatabase(m);
-      for (const record of m.databases) await assertDatabaseIdentity(databaseUrl(m, record.name, "runtime"), m, "runtime");
-      console.log("Owned PostgreSQL resumed and database identities verified; no migrations or grants applied");
-    } else throw new Error("Unknown local database command");
+    const run = async () => {
+      if (command === "migrate") {
+        await reviewMigration(m);
+        await migrate(m, m.databases.find((d) => d.kind === "development")!.name);
+      }
+      else if (command === "preview-stop") {
+        verifyResources(m); const record = m.databases.find(record => record.kind === "development" && record.ready);
+        if (!record) throw new Error("Owned development preview required");
+        await stopPreview(m, record);
+        console.log("Owned local interactive server stopped; development data retained");
+      }
+      else if (command === "preview-check" || command === "development-check") { await reviewMigration(m); await previewCheck(m, command === "development-check"); }
+      else if (command === "review") await reviewMigration(m);
+      else if (command === "feed-test") await feedTest(m);
+      else if (command === "feed-browser") await identityBrowserGroup(m, "feed");
+      else if (command === "test") {
+        await reviewMigration(m);
+        await test(m);
+      }
+      else if (command === "evidence-test") await evidenceTest(m);
+      else if (command === "evidence-questions") await evidenceTest(m, "questions");
+      else if (command === "evidence-evaluate") await evidenceTest(m, "quality");
+      else if (command === "evidence-query-experiment") await evidenceTest(m, "query-preparation");
+      else if (command === "evidence-query-holdout") await evidenceTest(m, "query-holdout");
+      else if (command === "evidence-ranking") await evidenceTest(m, "ranking");
+      else if (command === "evidence-ranking-security") await evidenceTest(m, "ranking-security");
+      else if (command === "evidence-ranking-holdout") await evidenceTest(m, "ranking-holdout");
+      else if (command === "evidence-comment-selection") await evidenceTest(m, "comment-selection");
+      else if (command === "manual-qa") await manualQa(m, "start");
+      else if (command === "manual-qa-status") await manualQa(m, "status");
+      else if (command === "manual-qa-stop") await manualQa(m, "stop");
+      else if (command === "identity-browser") { await reviewMigration(m); await identityBrowser(m); }
+      // Replay the already-reviewed history only on the new focused browser target.
+      else if (command === "zoom-browser") await identityBrowserGroup(m, "zoom");
+      else if (command === "components-browser") await identityBrowserGroup(m, "components");
+      else if (command === "shell-browser") await identityBrowserGroup(m, "shell");
+      else if (command === "focus-browser") await identityBrowserGroup(m, "focus");
+      else if (command === "messaging-browser") { await reviewMigration(m); await identityBrowserGroup(m, "messaging"); }
+      else if (command === "messaging-restart-check") await restartMessagingDatabase(m);
+      else if (command === "cleanup") await cleanup(m);
+      else if (command === "guard-check") await guardCheck(m);
+      else if (command === "status") {
+        verifyResources(m);
+        for (const record of m.databases) await assertDatabaseIdentity(databaseUrl(m, record.name, "runtime"), m, "runtime");
+        console.log(`Owned local PostgreSQL: ${m.container}; port ${m.port}; databases: ${m.databases.map((d) => d.name).join(", ")}`);
+      } else if (command === "resume") {
+        verifyResources(m);
+        await resumePreviewDatabase(m);
+        for (const record of m.databases) await assertDatabaseIdentity(databaseUrl(m, record.name, "runtime"), m, "runtime");
+        console.log("Owned PostgreSQL resumed and database identities verified; no migrations or grants applied");
+      }
+      else if (command === "clean-tests") await cleanTests(m, false);
+      else if (command === "clean-tests-remove") await cleanTests(m, true);
+      else throw new Error("Unknown local database command");
+    };
+    await (lockedCommands.has(command) ? withRunLock(command, run) : run());
   }
 } catch (error) {
-  // Only this module's safe errors are reported; provider errors are hidden at boundaries.
-  console.error(error instanceof Error && !/postgres(?:ql)?:\/\/|password=/i.test(error.message) ? error.message : "Local database operation failed");
-  process.exitCode = 1;
+  // An interrupted step reports itself as failed (its children were stopped);
+  // say what happened instead, but "removed" only when that is known
+  // (interrupts.ts → outcome()). Only this module's safe errors are reported;
+  // provider errors are hidden at boundaries.
+  const outcome = interrupts.outcome(error, interrupts.signal ? leftoverRunRecords() : []);
+  console.error(outcome.message);
+  process.exitCode = outcome.exitCode;
 }
