@@ -897,6 +897,11 @@ Reason for the part (c) growth (+0.3 to +0.4 KiB on routes with post cards): the
 
 ## Progress log
 
+### 2026-12-09 — Session 25 — State correction: dev/preview stop fix pushed, CI passed
+- **State:** branch `feat/stage8-polish` at `76e8ff8` (same as `origin`) before this docs commit.
+- **Correction (owner, 2026-12-09):** the stopped-container fix and the dev/preview stop fix are both done, and `102a8e4`, `793953b` and `76e8ff8` are pushed; the [dev-preview-stop-fix.md](dev-preview-stop-fix.md) handoff saying "not pushed" was out of date. CI run 48323051334 (Ubuntu, `76e8ff8`) -> success, including `tools/database/interactive-server.test.ts` (19 tests, none skipped).
+- **Next step:** Stage 8 checkpoint (b), accessibility: the owner runs `/plan-feature`; plan only, no fixes or app changes before the owner approves. Session 24's "Next step" (the two small fixes) is complete.
+
 ### 2026-12-09 — Session 24 — Handoff: P3-13 committed, pushed, CI passed
 - **State:** done · branch `feat/stage8-polish` at `582f738` (same as `origin`) · uncommitted: this handoff (`docs/plans/ui-redesign.md`, `docs/project-brief.md`), to be committed separately as `docs(plan): …`.
 - **Done:** two leftover not-ready test records (left by `test:e2e:shell` started while the project container was stopped) removed with `db:clean-tests:remove`, after a read-only re-check following an unexpected computer restart; a development database baseline recorded (marker and per-table row counts); new P3-13 follow-up "Stopped container leaves a not-ready record"; owner's build-phase Ctrl+C test (two runs) and Ctrl+C during `db:test` passed on the final code; third review 0 P1/0 P2/5 P3 (P3-1 to P3-3 doc fixes, P3-4 closed by the `db:test` run, P3-5 a pre-launch follow-up); commit 1 proven alone in a temporary worktree (removed); two commits `4acafdd` (`chore: enable erasableSyntaxOnly`) and `582f738` (`fix(tools): clean up disposable test databases after an interrupted run`), pushed; CI passed (details in the Session 24 entries below).

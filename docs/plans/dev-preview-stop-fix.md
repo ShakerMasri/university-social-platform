@@ -130,6 +130,12 @@ Causes, from the stopped-container fix's progress log, plus one found while plan
 
 Newest first; filled by /handoff and /review-checkpoint.
 
+### 2026-12-09 — State correction: pushed, CI passed
+- **Correction (owner, 2026-12-09):** the handoff below says "not pushed"; that is out of date. `102a8e4`, `793953b` and `76e8ff8` are pushed (`origin/feat/stage8-polish` = `76e8ff8`).
+- **CI:** run 48323051334 ("Application checks", Ubuntu, `76e8ff8`) -> success; `tools/database/interactive-server.test.ts` 19 tests passed, none skipped, so the Linux real-process branch is now verified in CI. Confirmed with `gh run list` and `gh run view --log`.
+- **Still open:** macOS never runs; the macOS/Linux one-Ctrl+C via npm stays a pre-launch item in `ui-redesign.md`.
+- **Next step:** Stage 8 checkpoint (b), accessibility; the owner runs `/plan-feature` for it.
+
 ### 2026-12-09 — Sessions 1 and 2 — committed (handoff)
 - **State:** done · branch `feat/stage8-polish` at `793953b`, 2 commits ahead of origin (not pushed) · uncommitted: none
 - **Done:** commit 1 `102a8e4` `test(preview): follow the rebuilt UI and the P3-13 lock in the preview checks` (8 files, built from the Session 1 snapshot plus the README footer line); commit 2 `793953b` `fix(tools): let the server finish its own stop on Ctrl+C in dev and preview` (10 files). Details in the entries below.
