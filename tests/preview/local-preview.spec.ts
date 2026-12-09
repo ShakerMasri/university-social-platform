@@ -84,7 +84,7 @@ for (const locale of ["en", "ar"] as const) {
   });
 }
 test("preview adversarial: mailbox retrieval requires requesting browser, exact Host/Origin and a live pending challenge", async ({ browser }) => {
-  test.setTimeout(60_000); // two local.mts runs after the browser checks
+  test.setTimeout(test.info().timeout + 30_000); // two local.mts runs after the browser checks
   const a = await browser.newContext({ baseURL: origin }), b = await browser.newContext({ baseURL: origin });
   try {
     const page = await a.newPage(), email = address(); await requestLink(page, email, "en");

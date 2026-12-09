@@ -1,6 +1,6 @@
 # Dev/preview stop fix: a clean Ctrl+C stop, and the preview checks passing again
 
-Status: Approved with conditions (2026-12-09); Session 1 done (2026-12-09, uncommitted, the content of commit 1); Session 2 next · Branch: `feat/stage8-polish` (D6) · Milestone: UI rebuild Stage 8, P3-13 follow-ups (owner's order 2026-12-09: right after the stopped-container fix, before checkpoint (b))
+Status: Approved with conditions (2026-12-09); Session 1 done (2026-12-09, uncommitted, the content of commit 1); Sessions 1 and 2 done; manual check passed, review 0 P1 / 0 P2 / 5 P3 fixed, full checks passed (2026-12-09); commits next (D6) · Branch: `feat/stage8-polish` (D6) · Milestone: UI rebuild Stage 8, P3-13 follow-ups (owner's order 2026-12-09: right after the stopped-container fix, before checkpoint (b))
 
 ## Goal
 
@@ -129,6 +129,62 @@ Causes, from the stopped-container fix's progress log, plus one found while plan
 ## Progress log
 
 Newest first; filled by /handoff and /review-checkpoint.
+
+### 2026-12-09 — Full rule checks after the review fixes: all pass
+- **Checks** (container `usp-m1b-3adce602878b-postgres`, ID `72e20490c0fd…`, confirmed first): `npm run lint` -> passed; `npm run typecheck` -> passed; `npm test` -> 83 files passed, 1 skipped; 929 passed, 2 skipped; `db:guard-check` -> passed; `db:test` -> 254 passed, 18 skipped; `test:e2e:shell` -> 68 passed, 3 skipped; `test:e2e:messaging` -> 49 passed; `build` -> passed; `test:e2e` -> 18 passed; `test:preview:local` -> 3 passed; `test:dev:local` -> 5 passed.
+- **Post-checks:** no leftovers; `db:status` passed, development database only; `.cache/m1b` three files; no registration files; ports 3000, 3100, 3200, 3201 free; `pg_database` development database only; dev row counts equal the baseline taken before these suites. (That baseline differs from Session 1's by one sign-in and one community visit from the owner's manual dev runs; Session 2's post-check at 14:27 still matched Session 1's.)
+- **Personal paths:** none in the changed files or the commit-1 snapshot.
+- **Next step:** the D6 commit steps, then show both commits; no push without the owner's go.
+
+### 2026-12-09 — Review findings fixed (owner: all five; no further review)
+- **Owner measured:** one Ctrl+C after "ready", answered N: `npm.cmd run dev` -> `$LASTEXITCODE` 1; `node tools/database/local.mts dev` -> 0; the next `npm.cmd run dev` printed no stale-file line.
+- **P3-1:** `README.md` test:dev:local note names `frame-basics.tsx`. In commit 1 (owner): its README is HEAD's plus only that line, saved as `scratchpad/commit1/README.md` with its SHA-256 (docs only, no new proof); the working tree has the same fix.
+- **P3-2:** README exit codes worded from the measured codes (owner): `local.mts` 0 on a normal stop (measured directly), 130 on an interrupt; through `npm.cmd`, npm reports its own code (1 measured for a normal `dev` stop); the 130 cases through `npm.cmd` not measured. The manual-check entry now says "0 direct, 1 via npm.cmd".
+- **P3-3, with the owner's addition (130, not 1):** `interactive-server.ts → runInteractiveServer(args, env, ready)` returns `interruptedBeforeReady`: the server failed, its control file never appeared (`ready` = `existsSync(.cache/m2-preview.json)`), and Ctrl+C is what ended it (seen by local.mts, or Windows exit code 0xC000013A, or SIGINT on Linux/macOS), so it holds whichever event local.mts handles first. `local.mts → preview()` then prints "Ctrl+C before the local server was ready: it did not start; development data retained." and exits 130. README exit-code list updated. Tests: 6 unit cases, a real-process case (fake server that is still starting; Windows: parent ends 130), wiring check. Removal proof: rule forced to false -> 3 unit cases and the real-process case fail (exit 1 instead of 130); file restored, SHA-256 equal. (A first proof attempt used a wrong test path and ran no tests; not counted.)
+- **P3-4:** `test.setTimeout(test.info().timeout + 30_000)` (90 s preview, 120 s dev). In commit 2, not commit 1 (owner: commit 1 stays exactly as proven, plus the README line).
+- **P3-5:** backslash restored in the manual-check entry.
+
+### 2026-12-09 — /review-checkpoint (all uncommitted changes)
+- **Verdict:** 0 P1, 0 P2, 5 P3 (none fixed yet; owner to choose):
+  - P3-1: `README.md` (test:dev:local note) still names `shell-frame.tsx`; the check now edits `frame-basics.tsx`.
+  - P3-2: the README exit codes (D1) are `local.mts`'s; through `npm.cmd` on Windows, npm's own signal forwarding (`@npmcli/run-script` 10.0.4) probably makes `$LASTEXITCODE` npm's (expected 1) either way. Inferred from code, not measured; the manual-check entry's "(local.mts ended with 0)" is an inference too. Evidence: `$LASTEXITCODE` after one Ctrl+C + N, via `npm.cmd run dev` and via `node tools/database/local.mts dev`.
+  - P3-3: Ctrl+C during server startup (before `server.mts` registers its handlers) prints the stop line, then "Local interactive server stopped unexpectedly", exit 1 (before: silent). No data risk.
+  - P3-4: `local-preview.spec.ts` adversarial test: `test.setTimeout(60_000)` lowers the development run's 90 s budget.
+  - P3-5: this plan's manual-check entry lost a backslash (`Test-Path .cache\m2-preview.json`).
+- **Reviewer checks:** `npm run lint` -> passed; `npm run typecheck` -> passed; `npm test` -> 83 files passed, 1 skipped; 922 passed, 2 skipped; the two new test files -> 16 passed (Windows real-process tests included); commit-1 snapshot SHA-256 -> all 7 OK; `ui-redesign.md` split between the commits clean. Not run (as instructed): dev, preview, `db:*`, build, browser suites.
+- **Residual risks (reviewer):** the Linux real-process branch first runs in CI after the push (macOS never); exit code through npm not measured; `preview:local` and the double press not run by hand; commit 1 must be built with `git hash-object -w --path=<path>` (CRLF snapshot vs LF index) and checked with `git diff --stat 3247151 <commit1>`. The reviewer left `scratchpad/review-head-ui.md.tmp` (HEAD copy, deletable).
+
+### 2026-12-09 — Owner's manual check (AC 1): passed
+- **Owner, PowerShell, `npm.cmd run dev` three times:** `db:status` passed and `Test-Path .cache\m2-preview.json` was False before. Each run: the migration review created and removed its test database, then the ready line; one Ctrl+C printed "Stopping the local server; press Ctrl+C again to exit at once." and then "Local synthetic server stopped; development data retained", both **before** "Terminate batch job (Y/N)?".
+  - Run 1, answered Y: `Test-Path` False afterwards; run 2 started with no "Removed verified stale interactive control file".
+  - Run 2, answered Y: run 3 started with no stale-file line.
+  - Run 3, answered N: the prompt came back normally. Exit code measured afterwards by the owner (one Ctrl+C after "ready", waited for "stopped", answered N): 0 direct (`node tools/database/local.mts dev`), 1 via `npm.cmd run dev`; the second `npm.cmd run dev` start printed no stale-file line, so the N stop removed the file.
+- **Checked by the agent afterwards (read-only), for the N run and step 7:** no `.cache/m2-*.json` or `manual-qa.json`; `db:status` passed, development database only; nothing listening on port 3000; no `preview-server` or `local.mts` node process left; `.cache/m1b` holds its three files; `pg_database` lists the development database only (each review database removed).
+- **Not run:** step 6 (optional double press; covered by the real-process test on Windows); `preview:local` by hand.
+- **Next step:** `/review-checkpoint` (owner types it), then the D6 commit steps.
+
+### 2026-12-09 — Owner decisions after Session 2
+- **Owner:** (1) "My colleague works on Windows too, so add dev and preview:local to the existing macOS/Linux 'one Ctrl+C' pre-launch item, with the same fix." Done in `ui-redesign.md` (P3-13 "Follow-ups", "Before launch … one Ctrl+C on macOS/Linux"). (2) "Move the test to tools/database/stop-once.test.ts and undo the Vitest config change. Rerun npm test after the move." Done: the test imports `../identity/stop-once`, as `preview-control.test.ts` does; `vitest.config.mjs` is back to HEAD. (3) D6 is OK with two conditions:
+  - "Confirm the Session 1 preview and dev runs you're relying on happened before any Part 1 code existed in the working tree." **Confirmed** from file times (2026-12-09): `build` ended 14:02:19, `test:preview:local` 14:02:52, `test:dev:local` 14:03:55, the D4 removal proof 14:04:33, `npm test` 14:05:42, the commit-1 snapshot 14:06:22. The first Part 1 write was `tools/identity/stop-once.ts` at 14:10:37 (then `server.mts` 14:10:42, `local.mts` 14:11:09). The test files, `CLAUDE.md`, `AGENTS.md` and `stopped-container-fix.md` still match the snapshot's SHA-256; only the two plans changed afterwards (Session 2 log entries), and commit 1 takes their snapshot versions.
+  - "Before moving the branch or running git reset, save a copy of every modified and untracked file with SHA-256 checksums in the scratchpad. After the reset, verify every working-tree file still matches, and show me git status." Added to the D6 method (commit steps below).
+- **Checks after the move:** `npm run lint` -> passed; `npm run typecheck` -> passed; `npm test` -> 83 files passed, 1 skipped; 922 passed, 2 skipped (unchanged; `tools/database/stop-once.test.ts` 4 passed).
+- **D6 commit steps (final):** (a) save every modified and untracked file with SHA-256 in the scratchpad; (b) build commit 1 from the snapshot through a temporary index and `git commit-tree -p HEAD`, checking each blob against the snapshot; (c) prove it in a temporary worktree in the scratchpad with only `npm ci`, lint, typecheck and `npm test`, confirm no `.cache` appeared there, remove the worktree; (d) move the branch to it only if HEAD is still `3247151`, then `git reset` (mixed); (e) verify every saved file against its SHA-256 and show `git status`; (f) commit 2 from the rest; show both with `git show --stat` and `git status`. No push without the owner's go.
+
+### 2026-12-09 — Session 2 — Part 1 built; all checks pass
+- **State:** partial (manual check, `/review-checkpoint` and commits open) · branch `feat/stage8-polish` at `3247151` · uncommitted: commit-1 files plus `tools/database/interactive-server.ts` (+ test), `tools/identity/stop-once.ts` (test: `tools/database/stop-once.test.ts`), `local.mts`, `server.mts`, `README.md`, `ui-redesign.md`
+- **Done:** `local.mts → preview()` waits through `interactive-server.ts → runInteractiveServer()` (async `spawn()`, same arguments, environment and console; not detached): first SIGINT logs "Stopping the local server; …" and, on Linux/macOS only, sends the server SIGTERM; a second exits with 130; the listener goes when the server exits. `server.mts` uses `stop-once.ts → stopOnce()` for SIGINT, SIGTERM and the control channel (behavior unchanged). README: stop lines and exit codes (D1). `ui-redesign.md` control-file follow-up marked fixed. Not in the plan, then undone (owner, below): `vitest.config.mjs` had included `tools/identity/**/*.test.ts`.
+- **Owner questions (2026-12-09), answered:**
+  - D2: the server is in local.mts's process group, which is the terminal's foreground group (`preview()` does not detach; npm's script is the single command `node tools/database/local.mts dev`). One press: the terminal sends SIGINT to npm, local.mts and the server. The server's SIGINT handler starts `stop()`; local.mts prints the stop line and sends SIGTERM, whose handler calls `requestStop()` again, a no-op (`stopOnce()`). The server removes its file, prints its stopped line, exits 0; local.mts returns 0. **Found while answering:** npm 11 (`@npmcli/run-script` 10.0.4, `signal-manager.js`) forwards SIGINT to its child; if the shell execs node (likely for a single command), local.mts gets a second SIGINT from the same press, prints "Second Ctrl+C: exiting now", exits 130 and npm reports a failure. The server still finishes its stop and removes the file (Linux does not end children with the parent). Same open question as the existing pre-launch item for `db:review` (one Ctrl+C on macOS/Linux); not observed, Windows not affected.
+  - D6: method below in "Plan approved with conditions"; nothing run in a worktree yet.
+  - Vitest include: `tools/identity` has one test file, `stop-once.test.ts` (4 tests, passing). No test file ever existed there (`git log --all`); the include list grew folder by folder with each folder's first test (`e1304ae` tools/database, `c581da2` tools/quality). Nothing was left out on purpose; the test for `tools/identity/preview-control.ts` lives in `tools/database/preview-control.test.ts`.
+- **Checks** (container `usp-m1b-3adce602878b-postgres`, ID `72e20490c0fd…`, confirmed first):
+  - `npm run lint` -> passed (after fixing 3 unused test parameters); `npm run typecheck` -> passed; `npm test` -> 83 files passed, 1 skipped; 922 passed, 2 skipped
+  - new tests run 3 times with `interrupts.test.ts` -> 38 passed each time; the real-process tests ran on Windows (one press 2.5 s, two presses 1.3 s)
+  - AC 4 removal proof: listener removed -> one press: control file left behind; two presses: exit 3221225786 (Windows Ctrl+C) instead of 130; file restored, SHA-256 equal
+  - `db:guard-check` -> passed; `db:test` -> 254 passed, 18 skipped; `test:e2e:shell` -> 68 passed, 3 skipped; `test:e2e:messaging` -> 49 passed; `build` -> passed; `test:e2e` -> 18 passed; `test:preview:local` -> 3 passed; `test:dev:local` -> 5 passed
+  - post-checks clean (no leftovers, `db:status` passed, `.cache/m1b` three files, no registration files, ports free, dev database only, row counts equal the baseline)
+  - not run: the Linux real-process branch (CI only); the owner's manual check
+- **Next step:** the owner's manual check (Verification plan, 7 steps), then `/review-checkpoint`, then the two commits (D6).
 
 ### 2026-12-09 — Session 1 — Part 2: the preview checks pass again
 - **State:** done · branch `feat/stage8-polish` at `3247151` · uncommitted: the commit-1 files below (this plan untracked)

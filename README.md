@@ -56,7 +56,7 @@ npm.cmd ci
 npm.cmd run dev
 ```
 
-Open [English sign-in](http://localhost:3000/en/signin) or [Arabic sign-in](http://localhost:3000/ar/signin). Stop with Ctrl+C or `npm.cmd run dev:stop` from another terminal. On Linux/macOS, use `npm` and `npx` instead of `npm.cmd` and `npx.cmd`.
+Open [English sign-in](http://localhost:3000/en/signin) or [Arabic sign-in](http://localhost:3000/ar/signin). Stop with Ctrl+C or `npm.cmd run dev:stop` from another terminal. Press Ctrl+C **once**: it prints "Stopping the local server; press Ctrl+C again to exit at once.", and the server then closes and removes its registration file. Wait for "Local synthetic server stopped; development data retained" before starting it again. On Windows, the prompt or "Terminate batch job (Y/N)?" can come back before that line; either answer is fine. A second Ctrl+C exits at once ("Second Ctrl+C: exiting now …"); the next start then checks and removes the file left behind. Exit codes of `local.mts` itself: a normal Ctrl+C stop while the server runs ends with **0** (measured 2026-12-09 with `node tools/database/local.mts dev`). A Ctrl+C before the server is ready is an interrupt and ends with **130**: during the migration review at startup (it removes the review's test database and starts no server) or while the server is still starting (it prints "Ctrl+C before the local server was ready: it did not start; development data retained."). Through `npm.cmd` on Windows, npm reports its own exit code: **1** was measured for a normal `dev` stop; the 130 cases through `npm.cmd` were not measured. On Linux/macOS, use `npm` and `npx` instead of `npm.cmd` and `npx.cmd`.
 
 **`npm run dev` is the interactive synthetic application with hot reload.** Docker Desktop's Linux engine must already be running. Startup validates/prepares the owned database and reviews/applies migrations, then starts Next in development mode without a production build. The first page compilation can take longer. Use the exact `localhost` host; IP/alternate Host headers are refused. No email provider or paid service is used.
 
@@ -105,7 +105,7 @@ Open [English sign-in](http://localhost:3200/en/signin) or [Arabic sign-in](http
 
 No real email is sent in either interactive mode. The local confirmation button retrieves only the live synthetic message bound to the requesting browser. It does not consume the link or create a session; normal confirmation, expiry, reuse, CSRF, session and membership checks still apply. Tokens stay out of terminal output and automated traces/screenshots. This does not verify a real university mailbox.
 
-To stop from another terminal in this repository:
+Stop it with Ctrl+C once, as for dev above, or from another terminal in this repository:
 
 ```powershell
 npm.cmd run preview:stop

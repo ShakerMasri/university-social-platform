@@ -6,6 +6,7 @@ import { existsSync, writeFileSync, unlinkSync, readFileSync } from "node:fs";
 import { assertDatabaseIdentity, databaseUrl, type LocalManifest } from "../database/targets.ts";
 import { keyedDigest, peerAddress } from "../../src/server/identity/policy.ts";
 import { previewConfirmation } from "./preview-confirmation.ts";
+import { stopOnce } from "./stop-once.ts";
 import { normalizeEmail } from "../../src/server/database/validation.ts";
 import type { LocalIdentity } from "../../src/server/identity/local.ts";
 import { assertSessionTimeZone, createRuntimeDatabase } from "../../src/server/database/runtime-client.ts";
@@ -101,10 +102,7 @@ const address = control.address();
 if (!address || typeof address === "string") throw new Error("Invalid control listener");
 writeFileSync(controlPath, JSON.stringify({ port: address.port, key, databaseName: name, pid: process.pid }), { flag: "wx", mode: 0o600 });
 console.log(mode === "preview" ? `Local synthetic ${development ? "development (hot reload)" : "preview"} ready: ${context.origin}/en/signin` : "Owned synthetic identity browser server ready on loopback");
-let stopping = false;
 async function stop() {
-  if (stopping) return;
-  stopping = true;
   control.close(); server.closeAllConnections(); server.close(); ipv6?.closeAllConnections(); ipv6?.close();
   context.mailbox.clear();
   await app.close();
@@ -113,9 +111,8 @@ async function stop() {
   console.log("Local synthetic server stopped; development data retained");
   process.exit(0);
 }
-function requestStop() {
-  void stop().catch(() => { console.error("Local synthetic shutdown failed; inspect control state before restarting"); process.exit(1); });
-}
+// Ctrl+C, local.mts's SIGTERM (Linux/macOS) and the control channel all end here; the stop runs once.
+const requestStop = stopOnce(stop, () => { console.error("Local synthetic shutdown failed; inspect control state before restarting"); process.exit(1); });
 process.once("SIGTERM", requestStop);
 process.once("SIGINT", requestStop);
 

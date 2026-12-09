@@ -10,6 +10,7 @@ import { previewIsInactive, recoverStalePreview, stopPreview } from "../identity
 import { composeEnvironment, validateComposeConfig } from "./compose.ts";
 import { runChild, stopAllChildren } from "./child-runs.ts";
 import { RunInterrupts } from "./interrupts.ts";
+import { interruptedBeforeReadyLine, runInteractiveServer } from "./interactive-server.ts";
 import {
   assertLocalDockerContext, assertNoAmbientDockerHost, assertOwnedContainer, assertOwnedVolume, containerRunRefusal, waitUntilContainerReady,
   type ContainerInspect, type ContainerState, type VolumeInspect,
@@ -33,7 +34,8 @@ const runLockPath = resolve(localDirectory, "run.lock");
 
 // Ctrl+C (or a closing console) must not end the process before the finally
 // blocks remove this run's test databases. Handled only while the run lock is
-// held (interrupts.ts); manual QA and the dev/preview server keep their own.
+// held (interrupts.ts); manual QA keeps its own, and the dev/preview server
+// phase has interactive-server.ts.
 // Test children run without blocking (child-runs.ts), so the handler runs at
 // once and stops their whole process tree; the waiting step then returns.
 const interrupts = new RunInterrupts({ stopChildren: stopAllChildren, exit: code => process.exit(code), log: message => console.error(message) });
@@ -797,11 +799,12 @@ async function preview(m: LocalManifest, development = false) {
   const path = resolve(".cache/m2-preview.json");
   let pid: number | undefined;
   try {
-    const result = spawnSync(process.execPath, ["tools/identity/preview-server.mts", ...(development ? ["dev"] : [])], {
-      stdio: "inherit", windowsHide: true,
-      env: { ...process.env, NODE_ENV: development ? "development" : "production", NEXT_TELEMETRY_DISABLED: "1" },
-    });
+    // Ctrl+C lets the server finish its own stop and remove its control file.
+    const result = await runInteractiveServer(["tools/identity/preview-server.mts", ...(development ? ["dev"] : [])],
+      { ...process.env, NODE_ENV: development ? "development" : "production", NEXT_TELEMETRY_DISABLED: "1" }, () => existsSync(path));
     pid = result.pid;
+    // An interrupt like Ctrl+C during the migration review: 130, not a failure.
+    if (result.interruptedBeforeReady) { console.error(interruptedBeforeReadyLine); process.exitCode = 130; return; }
     if (result.error || result.status !== 0) throw new Error("Local interactive server stopped unexpectedly; development data was retained");
   } finally { if (existsSync(path)) removePreviewControl(path, record.name, pid); }
 }
