@@ -293,7 +293,8 @@ During the initial setup on port 54397, a Compose request woke Docker Engine. Th
 You need Docker with a running Linux engine. The scripts use pinned PostgreSQL 18.6 and Prisma 7.10.1; they do not install or start Docker Desktop.
 
 1. If `.cache/m1b/manifest.json` exists, run `npm.cmd run db:status` and inspect any failure. Otherwise, create a fresh isolated setup with `npm.cmd run db:setup`.
-   If inspection confirms the existing owned container is stopped and its current port is free, use `npm.cmd run db:resume`, then repeat `db:status`. Resume checks the manifest, exact container ID, ownership labels, volume, binding and database identities; it starts only that container, without applying migrations/grants, recreating resources or changing retained data.
+   If inspection confirms the existing owned container is stopped and its current port is free, use `npm.cmd run db:resume`, then repeat `db:status`. Resume checks the manifest, exact container ID, ownership labels, volume, binding and database identities; it starts only that container, without applying migrations/grants, recreating resources or changing retained data. It waits until the container's health check reports healthy, for at most 30 s, then says why if it did not. `db:status` says so when the container is stopped, and lists every incomplete (not-ready) manifest record at once, with `db:clean-tests` as the next step.
+   Every command that creates test databases (`db:test`, `db:review`, `db:migrate`, the `test:e2e:*` groups, `test:preview:local`, `test:dev:local`, `db:guard-check`, the evidence and feed tests, `qa:*`) refuses to start while the container is stopped or not yet healthy, and writes nothing: run `npm.cmd run db:resume`, then the command again. `npm.cmd run dev` and `preview:local` start a stopped container themselves.
 2. Complete the build and Chromium installation above. Review the SQL in [prisma/migrations](prisma/migrations), then run:
 
    ```powershell

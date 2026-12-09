@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { image, validateManifest, type DatabaseRecord, type LocalManifest } from "./targets";
 import {
-  browserRegistrationFile, decideCleanup, developmentDatabaseChecks, disposableStamp, identityCheckRequired, judgeBrowserRegistration, nothingRemoved, refuseLeftoverCleanup,
-  refuseRecord, registrationFiles, stopProcessCommand, type DatabaseFacts, type LeftoverCleanupState,
+  browserRegistrationFile, decideCleanup, developmentDatabaseChecks, disposableStamp, identityCheckRequired, judgeBrowserRegistration, nothingRemoved, notReadyReport,
+  refuseLeftoverCleanup, refuseRecord, registrationFiles, stopProcessCommand, type DatabaseFacts, type LeftoverCleanupState,
 } from "./test-cleanup";
 
 // Synthetic manifest and database facts; no container or database is used.
@@ -215,7 +215,8 @@ describe("what a refusal says about the run lock", () => {
     expect(source).not.toMatch(/Nothing was removed/); // no hand-written copy that could miss the lock
     const cleanTests = /async function cleanTests[\s\S]*?\r?\n}\r?\n/.exec(source)?.[0] ?? "";
     expect(cleanTests).toContain("nothingRemoved(remove && staleRunLockReplaced)");
-    expect(cleanTests.match(/\$\{nothing\}/g)).toHaveLength(3);
+    // Lock/registration, stopped container (stopped-container fix), live browser server, browser registration.
+    expect(cleanTests.match(/\$\{nothing\}/g)).toHaveLength(4);
     // The flag is set only by acquireRunLock()'s log, which it calls only when it replaces a stale lock.
     expect(source).toMatch(/acquireRunLock\(runLockPath, command, \{ log: message => \{ staleRunLockReplaced = true;/);
   });
@@ -252,5 +253,34 @@ describe("leftover browser test server registration", () => {
   it("gives the exact stop command for the platform", () => {
     expect(stopProcessCommand(39352, "win32")).toBe("taskkill /PID 39352 /T /F");
     expect(stopProcessCommand(39352, "linux")).toBe("kill 39352");
+  });
+});
+
+describe("notReadyReport: db:status and db:resume name every incomplete record at once", () => {
+  const first = { name: `usp_m1b_${owner}_test_2e5e316162f6`, kind: "test", ready: false } as const;
+  const second = { name: `usp_m1b_${owner}_test_7b3dd3059d5e`, kind: "test", ready: false } as const;
+
+  it("is null when every record is ready", () => {
+    expect(notReadyReport(manifest([{ name: testName, kind: "test", ready: true }]).m)).toBeNull();
+  });
+
+  it("lists every not-ready test record, not only the first, and points to the leftover cleanup", () => {
+    const report = notReadyReport(manifest([first, { name: testName, kind: "test", ready: true }, second]).m) ?? "";
+    expect(report).toContain(`2 test database records are listed in the local manifest but not ready: ${first.name}, ${second.name}.`);
+    expect(report).not.toContain(testName);
+    expect(report).toContain("npm run db:clean-tests to see the reason for each");
+    expect(report).toContain("npm run db:clean-tests:remove");
+    expect(notReadyReport(manifest([second]).m)).toContain(`1 test database record is listed in the local manifest but not ready: ${second.name}.`);
+  });
+
+  it("an incomplete development record is named on its own and never sent to the test cleanup", () => {
+    const { m } = manifest([first]);
+    m.databases[0] = { ...m.databases[0], ready: false };
+    const report = notReadyReport(m) ?? "";
+    const [testLines, developmentLine] = [report.split("\n").slice(0, 2).join("\n"), report.split("\n")[2]];
+    expect(testLines).toContain(first.name);
+    expect(testLines).not.toContain(developmentName);
+    expect(developmentLine).toBe(`Incomplete development database setup requires inspection: ${developmentName} is listed in the local manifest but not ready; db:clean-tests never touches it, so it needs a person to look.`);
+    expect(notReadyReport({ databases: [{ name: developmentName, kind: "development", ready: false }] })).not.toContain("db:clean-tests:remove");
   });
 });

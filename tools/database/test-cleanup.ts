@@ -99,6 +99,27 @@ export function identityCheckRequired(record: DatabaseRecord, facts: DatabaseFac
 }
 
 /**
+ * For db:status and db:resume, before any identity check: every record that is
+ * listed but not ready, in one message (targets.ts → assertDatabaseIdentity()
+ * stops at the first; the app uses it too, so it stays as it is). Test records
+ * point to the leftover cleanup; an incomplete development record never does,
+ * because that cleanup never touches it. Null when every record is ready.
+ */
+export function notReadyReport(m: Pick<LocalManifest, "databases">): string | null {
+  const tests = m.databases.filter(d => !d.ready && d.kind === "test").map(d => d.name);
+  const others = m.databases.filter(d => !d.ready && d.kind !== "test").map(d => d.name);
+  const lines: string[] = [];
+  if (tests.length) {
+    lines.push(`Incomplete database setup requires inspection: ${tests.length === 1 ? "1 test database record is" : `${tests.length} test database records are`} listed in the local manifest but not ready: ${tests.join(", ")}.`,
+      "Run npm run db:clean-tests to see the reason for each (it changes nothing), then npm run db:clean-tests:remove to remove them.");
+  }
+  if (others.length) {
+    lines.push(`Incomplete development database setup requires inspection: ${others.join(", ")} is listed in the local manifest but not ready; db:clean-tests never touches it, so it needs a person to look.`);
+  }
+  return lines.length ? lines.join("\n") : null;
+}
+
+/**
  * Files that mean a test server, preview or manual QA session may still use a
  * test database. The browser test registration is listed too, but the leftover
  * cleanup judges it on its own (judgeBrowserRegistration) after this check.

@@ -11,13 +11,15 @@ import { composeEnvironment, validateComposeConfig } from "./compose.ts";
 import { runChild, stopAllChildren } from "./child-runs.ts";
 import { RunInterrupts } from "./interrupts.ts";
 import {
-  assertLocalDockerContext, assertNoAmbientDockerHost, assertOwnedContainer, assertOwnedVolume, type ContainerInspect, type VolumeInspect,
+  assertLocalDockerContext, assertNoAmbientDockerHost, assertOwnedContainer, assertOwnedVolume, containerRunRefusal, waitUntilContainerReady,
+  type ContainerInspect, type ContainerState, type VolumeInspect,
 } from "./owned-resources.ts";
+import { registerTestRecords } from "./test-records.ts";
 import { operationalFiles, removeLocalSetup } from "./setup-removal.ts";
 import { acquireRunLock, commandLine, describeRunLock, liveLockHint, lockedCommands, processExists, readRunLock } from "./run-lock.ts";
 import {
-  browserRegistrationFile, decideCleanup, disposableStamp, identityCheckRequired, nothingRemoved, refuseLeftoverCleanup, refuseRecord, registrationFiles, developmentDatabaseChecks,
-  judgeBrowserRegistration, stopProcessCommand, type DatabaseFacts,
+  browserRegistrationFile, decideCleanup, disposableStamp, identityCheckRequired, nothingRemoved, notReadyReport, refuseLeftoverCleanup, refuseRecord, registrationFiles,
+  developmentDatabaseChecks, judgeBrowserRegistration, stopProcessCommand, type DatabaseFacts,
 } from "./test-cleanup.ts";
 import {
   assertDatabaseIdentity, databaseUrl, image, manifestPath, readManifest, validateManifest, windowsFeedQaDocker,
@@ -64,8 +66,8 @@ function leftoverRunRecords(): string[] | null {
   catch { return null; }
 }
 
-function execute(command: string, args: string[], input?: string, env = process.env) {
-  const result = spawnSync(command, args, { input, env, encoding: "utf8", windowsHide: true });
+function execute(command: string, args: string[], input?: string, env = process.env, timeout?: number) {
+  const result = spawnSync(command, args, { input, env, encoding: "utf8", windowsHide: true, timeout });
   if (result.error || result.status !== 0) {
     // Driver/CLI diagnostics may contain URLs, passwords or SQL. Do not echo them.
     throw new Error(`${command === "docker" ? "Docker" : "Local tool"} operation failed; no sensitive diagnostics printed`);
@@ -129,6 +131,26 @@ function verifyResources(m: LocalManifest) {
   const id = assertOwnedContainer(m, JSON.parse(execute("docker", ["inspect", "--type", "container", m.container])) as ContainerInspect[]);
   assertOwnedVolume(m, JSON.parse(execute("docker", ["volume", "inspect", m.volume])) as VolumeInspect[]);
   return id;
+}
+
+// Read-only: the container's run state, judged by owned-resources.ts → containerRunRefusal().
+// timeout: for the health wait, so one hung read cannot outlast it.
+function containerState(m: LocalManifest, timeout?: number): ContainerState {
+  return JSON.parse(execute("docker", ["inspect", "--type", "container", "--format", "{{json .State}}", m.container], undefined, process.env, timeout)) as ContainerState;
+}
+
+// The only way a run adds test-database records (test-records.ts): the
+// container is checked first, so a run on a stopped container refuses before
+// it writes anything its own cleanup could not remove.
+function registerRunRecords(m: LocalManifest, records: DatabaseRecord[]) {
+  registerTestRecords(m, records, { containerState: () => containerState(m), save });
+}
+
+// db:status: the same check, without writing anything. (cleanTests() and
+// manualQa() → verify() call containerRunRefusal() directly, for their own messages.)
+function requireRunningContainer(m: LocalManifest) {
+  const refusal = containerRunRefusal(containerState(m));
+  if (refusal) throw new Error(`The project database container ${m.container} ${refusal}.`);
 }
 
 async function ensurePortFree(port: number, label = "Project-local PostgreSQL") {
@@ -308,7 +330,7 @@ async function reviewMigration(m: LocalManifest) {
   // the current Prisma schema. Only a newly owned disposable DB is mutated.
   // No shadow/reset workflow or hand-maintained final-schema snapshot.
   const record: DatabaseRecord = { name: `usp_m1b_${m.owner}_test_${randomBytes(6).toString("hex")}`, kind: "test", ready: false };
-  m.databases.push(record); save(m);
+  registerRunRecords(m, [record]);
   const output = resolve(".cache/m2-reviewed-generated.sql");
   if (existsSync(output)) unlinkSync(output); // A stale artifact cannot establish successful generation.
   try {
@@ -384,8 +406,7 @@ async function test(m: LocalManifest) {
   const records: DatabaseRecord[] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map(() => ({
     name: `usp_m1b_${m.owner}_test_${randomBytes(6).toString("hex")}`, kind: "test", ready: false,
   }));
-  m.databases.push(...records);
-  save(m);
+  registerRunRecords(m, records);
   try {
     for (const [index, record] of records.entries()) {
       await createDatabase(m, record);
@@ -467,12 +488,11 @@ const evidenceTestFiles = {
 } as const;
 async function evidenceTest(m: LocalManifest, mode: keyof typeof evidenceTestFiles = "integration") {
   verifyResources(m);
-  const state = execute("docker", ["inspect", "--format", "{{.State.Status}}", m.container]).trim();
-  if (state !== "running") throw new Error("Focused evidence tests require an already-running owned PostgreSQL; no container will be started");
   // This closure owns exactly one newly generated record. Existing registered
   // test/development targets can never become its preparation or cleanup target.
+  // It never starts the container: registerRunRecords() refuses a stopped one.
   const record: DatabaseRecord = { name: `usp_m1b_${m.owner}_test_${randomBytes(6).toString("hex")}`, kind: "test", ready: false };
-  m.databases.push(record); save(m);
+  registerRunRecords(m, [record]);
   const output = resolve(`.cache/m5-evidence-schema-${record.name}.sql`);
   try {
     await createDatabase(m, record);
@@ -507,8 +527,7 @@ async function evidenceTest(m: LocalManifest, mode: keyof typeof evidenceTestFil
 async function feedTest(m: LocalManifest) {
   verifyResources(m);
   const record: DatabaseRecord = { name: `usp_m1b_${m.owner}_test_${randomBytes(6).toString("hex")}`, kind: "test", ready: false };
-  if (m.databases.some(existing => existing.name === record.name)) throw new Error("Feed target already registered; refusing adoption");
-  m.databases.push(record); save(m);
+  registerRunRecords(m, [record]); // Refuses a name already registered (no adoption).
   try {
     await createDatabase(m, record); await migrate(m, record.name);
     await assertDatabaseIdentity(databaseUrl(m, record.name, "runtime"), m, "runtime");
@@ -543,15 +562,15 @@ async function manualQa(m: LocalManifest, operation: "start" | "status" | "stop"
   await runManualSession(operation, m, {
     verify() {
       const current = currentManifest(); checkCampaign(current); verifyResources(current);
-      const state = JSON.parse(execute("docker", ["inspect", "--format", "{{json .State}}", current.container])) as { Running: boolean; Health?: { Status: string } };
-      if (!current.containerId || !state.Running || state.Health?.Status !== "healthy") throw new Error("Manual QA requires the existing owned PostgreSQL container to be healthy; no automatic resume");
+      const refusal = current.containerId ? containerRunRefusal(containerState(current)) : "has no recorded container ID";
+      if (refusal) throw new Error(`Manual QA requires the existing owned PostgreSQL container to be healthy; no automatic resume. The container ${current.container} ${refusal}.`);
     },
     register(record) {
       if (JSON.stringify(currentManifest()) !== JSON.stringify(m) || record.kind !== "test" || record.ready ||
           !new RegExp(`^usp_m1b_${m.owner}_test_[a-f0-9]{12}$`).test(record.name) || m.databases.some(row => row.name === record.name)) {
         throw new Error("Manual QA refuses a changed manifest or existing database name");
       }
-      m.databases.push(record); save(m);
+      registerRunRecords(m, [record]);
     },
     async create(record, marker) {
       checkCampaign(currentManifest());
@@ -662,12 +681,9 @@ async function identityBrowserGroup(m: LocalManifest, group: "empty" | "main" | 
   if (zoomOnly) await ensurePortFree(3100, "Zoom browser application");
   const testArguments: string[] = [];
   if (zoomOnly) {
-    mkdirSync(resolve("test-results"), { recursive: true });
-    const output = mkdtempSync(resolve("test-results/zoom-"));
     testArguments.push("tests/e2e/ui-zoom.spec.ts",
       "--grep", "(?:en|ar): real 200% and 400% browser zoom retains reflow and form navigation$",
-      "--project=chromium", "--workers=1", "--retries=0", "--max-failures=1", "--output", output);
-    console.log(`Focused EN/AR native zoom evidence: ${output}`);
+      "--project=chromium", "--workers=1", "--retries=0", "--max-failures=1");
   }
   // UI rebuild component preview only; the full main group also runs this spec.
   if (group === "components") testArguments.push("tests/e2e/ui-components.spec.ts", "--project=chromium");
@@ -675,9 +691,15 @@ async function identityBrowserGroup(m: LocalManifest, group: "empty" | "main" | 
   // The Playwright config treats "focus" like the main group.
   if (group === "focus") testArguments.push(...focusedBrowserArguments());
   const record: DatabaseRecord = { name: `usp_m1b_${m.owner}_test_${randomBytes(6).toString("hex")}`, kind: "test", ready: false };
-  if (zoomOnly && m.databases.some(existing => existing.name === record.name)) throw new Error("Zoom database name already registered; refusing adoption");
-  m.databases.push(record); save(m);
+  registerRunRecords(m, [record]); // Refuses a name already registered (no adoption).
   try {
+    // Only after the record is registered: a refused run creates no evidence folder.
+    if (zoomOnly) {
+      mkdirSync(resolve("test-results"), { recursive: true });
+      const output = mkdtempSync(resolve("test-results/zoom-"));
+      testArguments.push("--output", output);
+      console.log(`Focused EN/AR native zoom evidence: ${output}`);
+    }
     await createDatabase(m, record);
     await migrate(m, record.name);
     const result = await runChild(["tools/testing/run-playwright.mts", "test", ...testArguments], {
@@ -740,19 +762,24 @@ async function previewPreflight(m?: LocalManifest) {
     console.log("Removed verified stale interactive control file; development data retained");
   }
 }
+// db:resume, dev and preview start a stopped container and wait until its
+// health check (compose.m1b.yaml: pg_isready every 2 s) reports healthy, so the
+// run's own record check (registerRunRecords()) accepts it. A failed read is
+// tried again within the wait; each read is limited to 5 s, as the pg_isready
+// loop this replaced was.
+const containerReadyWait = { timeoutMs: 30_000, pollMs: 500, sleep: (ms: number) => new Promise<void>(accept => setTimeout(accept, ms)), now: () => Date.now() };
+const containerReadTimeoutMs = 5_000;
 async function resumePreviewDatabase(m: LocalManifest) {
-  const status = execute("docker", ["inspect", "--format", "{{.State.Status}}", m.container]).trim();
-  if (status === "running") return;
-  if (!m.containerId || !["exited", "created"].includes(status)) throw new Error("Owned database state needs inspection before starting the preview");
-  await ensurePortFree(m.port);
-  verifyResources(m);
-  execute("docker", ["start", m.container]);
-  for (let attempt = 0; attempt < 30; attempt++) {
-    const ready = spawnSync("docker", ["exec", m.container, "pg_isready", "--username", bootstrapRole, "--dbname", "postgres"], { encoding: "utf8", windowsHide: true, timeout: 5000 });
-    if (!ready.error && ready.status === 0) { console.log("Restarted the verified owned PostgreSQL container; development data retained"); return; }
-    await new Promise(accept => setTimeout(accept, 500));
+  const status = containerState(m).Status ?? "unknown";
+  const started = status !== "running";
+  if (started) {
+    if (!m.containerId || !["exited", "created"].includes(status)) throw new Error("Owned database state needs inspection before starting the preview");
+    await ensurePortFree(m.port);
+    verifyResources(m);
+    execute("docker", ["start", m.container]);
   }
-  throw new Error("Owned PostgreSQL did not become ready; development data retained");
+  await waitUntilContainerReady(m.container, () => containerState(m, containerReadTimeoutMs), containerReadyWait);
+  if (started) console.log("Restarted the verified owned PostgreSQL container; development data retained");
 }
 async function preview(m: LocalManifest, development = false) {
   verifyResources(m); await previewPreflight(m);
@@ -782,7 +809,7 @@ async function previewCheck(m: LocalManifest, development = false) {
   verifyResources(m); await previewPreflight();
   const port = localPreviewPort(process.env.USP_LOCAL_PREVIEW_PORT ?? "3201"); await ensurePortFree(port, "Preview check");
   const record: DatabaseRecord = { name: `usp_m1b_${m.owner}_test_${randomBytes(6).toString("hex")}`, kind: "test", ready: false };
-  m.databases.push(record); save(m); const path = resolve(".cache/m2-preview-check.json");
+  registerRunRecords(m, [record]); const path = resolve(".cache/m2-preview-check.json");
   try {
     await createDatabase(m, record); await migrate(m, record.name);
     const result = await runChild(["tools/testing/run-playwright.mts", "test", "--config", "playwright.preview.config.ts"], { env: {
@@ -830,8 +857,7 @@ async function guardCheck(m: LocalManifest) {
   const record: DatabaseRecord = {
     name: `usp_m1b_${m.owner}_test_${randomBytes(6).toString("hex")}`, kind: "test", ready: false,
   };
-  m.databases.push(record);
-  save(m);
+  registerRunRecords(m, [record]);
   const url = databaseUrl(m, record.name, "runtime");
   const restore = () => psql(m, record.name, `DELETE FROM __m1b.guard;
     INSERT INTO __m1b.guard (owner, database) VALUES (${sqlLiteral(m.owner)}, ${sqlLiteral(record.name)});`);
@@ -900,7 +926,7 @@ async function cleanupGuardCheck(m: LocalManifest) {
   const createBare = (record: DatabaseRecord, stamp: boolean) => psql(m, "postgres", `CREATE DATABASE ${identifier(record.name)} OWNER ${identifier(bootstrapRole)} TEMPLATE template0;${stamp ? `
     COMMENT ON DATABASE ${identifier(record.name)} IS ${sqlLiteral(disposableStamp)};` : ""}`);
   const records: DatabaseRecord[] = [];
-  const register = () => { const record = newRecord(); records.push(record); m.databases.push(record); save(m); return record; };
+  const register = () => { const record = newRecord(); records.push(record); registerRunRecords(m, [record]); return record; };
   try {
     // 2. A test database whose marker names the development database is refused.
     const tampered = register();
@@ -924,7 +950,7 @@ async function cleanupGuardCheck(m: LocalManifest) {
     const gone = register();
     await createDatabase(m, gone);
     await removeTestDatabase(m, gone);
-    m.databases.push(gone); save(m);
+    registerRunRecords(m, [gone]); // Its name left the manifest with the removal above.
     const databaseNames = () => psql(m, "postgres", "SELECT datname FROM pg_database ORDER BY datname;").trim();
     const othersBefore = { databases: databaseNames(), records: JSON.stringify(readManifest().databases.filter(d => d.name !== gone.name)) };
     if (!gone.ready || exists(gone.name)) throw new Error("Cleanup guard check failed: the gone ready record was not set up");
@@ -970,6 +996,15 @@ async function cleanTests(m: LocalManifest, remove: boolean) {
   // Before anything is removed, including a stale browser registration.
   if (refusal) {
     const message = `Leftover cleanup refused: ${refusal}. ${nothing}`;
+    if (remove) throw new Error(message);
+    console.log(message);
+    return;
+  }
+  // Reading a leftover's state needs the running container. With no test record
+  // to inspect, a stopped container is fine: "No leftover …" still prints.
+  const containerRefusal = m.databases.some(d => d.kind === "test") ? containerRunRefusal(containerState(m)) : null;
+  if (containerRefusal) {
+    const message = `Leftover cleanup refused: the project database container ${m.container} ${containerRefusal}. ${nothing}`;
     if (remove) throw new Error(message);
     console.log(message);
     return;
@@ -1095,11 +1130,17 @@ try {
       else if (command === "guard-check") await guardCheck(m);
       else if (command === "status") {
         verifyResources(m);
+        requireRunningContainer(m);
+        // Every incomplete record at once, before the identity loop stops at the first.
+        const incomplete = notReadyReport(m);
+        if (incomplete) throw new Error(incomplete);
         for (const record of m.databases) await assertDatabaseIdentity(databaseUrl(m, record.name, "runtime"), m, "runtime");
         console.log(`Owned local PostgreSQL: ${m.container}; port ${m.port}; databases: ${m.databases.map((d) => d.name).join(", ")}`);
       } else if (command === "resume") {
         verifyResources(m);
         await resumePreviewDatabase(m);
+        const incomplete = notReadyReport(m);
+        if (incomplete) throw new Error(incomplete);
         for (const record of m.databases) await assertDatabaseIdentity(databaseUrl(m, record.name, "runtime"), m, "runtime");
         console.log("Owned PostgreSQL resumed and database identities verified; no migrations or grants applied");
       }

@@ -133,6 +133,7 @@ When generating or changing code, strictly apply these requirements beyond basic
 - Check Arabic/English content, RTL layout, mixed-direction identifiers, keyboard navigation, focus, labels, validation messages, and relevant loading/error/empty states in affected interfaces.
 - Use disposable accounts and synthetic data. No destructive production testing. Do not automate live email, SSO, or paid AI calls unless deliberately required and authorized for the checkpoint.
 - Run the smallest checks that address the change, plus required repository/CI gates. Broaden only for an identified risk. Do not add tests that merely mirror trivial implementation details or rerun unchanged expensive checks without a reason.
+- Before any commit that touches `tools/database/`, also run `npm run test:preview:local` (after `npm run build`) and `npm run test:dev:local`, and record both results (owner, 2026-12-09). Known failures until the preview spec is fixed: `docs/plans/ui-redesign.md`, Verification plan.
 - Distinguish unit/mocked, database, browser, provider, and deployment verification. Report exact commands, outcomes, and skipped/blocked checks. Passing tests do not prove overall security or launch readiness.
 - Record functional and usability evaluation methods, actual feedback, and results for the graduation report. Trace baseline requirements to acceptance evidence. Never invent participants, measurements, citations, test outcomes, or feature completion.
 
