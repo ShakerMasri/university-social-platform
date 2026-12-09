@@ -130,6 +130,17 @@ Causes, from the stopped-container fix's progress log, plus one found while plan
 
 Newest first; filled by /handoff and /review-checkpoint.
 
+### 2026-12-09 — `cec5821` review findings fixed; both commits pushed
+- **Fixed:** `6cff392` (`docs(plan): fix the stale status lines after the push`) fixed P2-1, P3-1 and P3-2 from the `cec5821` review below.
+- **Pushed (owner):** `76e8ff8..6cff392`. CI run 48345361508 ("Application checks", push, headSha `6cff392`) concluded success (`gh run view 48345361508 --json`); owner: lint, typecheck, `npm test`, build and `test:e2e` passed.
+- **Re-review P3-1** (this entry) closed; **P3-2** closed in `stopped-container-fix.md`.
+
+### 2026-12-09 — /review-checkpoint (`6cff392` only, re-review)
+- **Verdict:** 0 P1, 0 P2, 2 P3 (follow-ups under the stop rule; none fixed yet). No claim in `6cff392` found wrong; docs-only; only line 3 of `ui-redesign.md` changed; one-line message, no trailer.
+  - P3-1: the `cec5821` review entry below says "none fixed yet" and no entry records that `6cff392` fixed P2-1, P3-1 and P3-2.
+  - P3-2: `stopped-container-fix.md`'s correction entry does not say whether its handoff's open item (the first Linux CI run of `local-commands.test.ts`) is still open. The reviewer read run 48293431416's log: `tools/database/local-commands.test.ts (4 tests)`, `Test Files 81 passed | 1 skipped (82)`.
+- **Reviewer checks:** `git branch -r --contains` (3247151, 102a8e4, 793953b, 76e8ff8 on origin; cec5821, 6cff392 not); `gh run view 48293431416` and `48323051334` (`--json`, `--log | grep`) -> success; added-lines Unicode/personal-data scan clean. Not run by the reviewer: lint, typecheck, `npm test` (out-of-scope working-tree edits); agent's run before the commit: lint exit 0, `npm test` 929 passed, 2 skipped.
+
 ### 2026-12-09 — /review-checkpoint (`cec5821` only)
 - **Verdict:** 0 P1, 1 P2, 2 P3 (none fixed yet; owner to choose). Every factual claim in the commit was confirmed against measured evidence.
   - P2-1: two Status lines still contradict the correction: this plan's line 3 still says "not pushed"; `ui-redesign.md` line 3 still names the two small fixes as next.
