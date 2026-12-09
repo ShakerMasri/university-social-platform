@@ -36,6 +36,13 @@ function roots(directory: string): string[] {
   });
 }
 
+// A mitigation for machine-wide stalls under load, not a root-cause fix (owner,
+// 2026-12-09): this walk is small, but a busy Windows machine can stall the whole
+// test process. Measured on 2026-12-09: 998 ms alone, 1797 to 1840 ms in normal
+// full runs, 4113 ms during a concurrent build, and three full runs that hit
+// Vitest's default 5000 ms (one at 7652 ms). See docs/plans/test-timeout-fix.md.
+const timeoutUnderLoadMs = 20_000;
+
 describe("M5-04 experimental code stays outside the production import graph", () => {
   it("checks source roots, Next configuration and transitive local dependencies without executing them", () => {
     const pending = [...roots(resolve("src")), resolve("next.config.ts")], visited = new Set<string>(), failures: string[] = [];
@@ -51,7 +58,7 @@ describe("M5-04 experimental code stays outside the production import graph", ()
       }
     }
     expect(visited.size).toBeGreaterThan(0); expect(failures).toEqual([]);
-  });
+  }, timeoutUnderLoadMs);
   it("detects static, dynamic, re-export, require and aliased research imports", () => {
     const path = resolve("src/import-boundary-fixture.ts");
     const scanned = imports(path, `import x from "../tools/database/evidence-ranking-experiment";

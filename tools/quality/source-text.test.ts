@@ -53,6 +53,13 @@ function textProblems(path: string, bytes: Uint8Array): string[] {
   return findings;
 }
 
+// A mitigation for machine-wide stalls under load, not a root-cause fix (owner,
+// 2026-12-09): reading these files is quick, but a busy Windows machine can stall
+// the whole test process. Measured on 2026-12-09: 125 ms alone, 224 to 354 ms in
+// normal full runs, 2204 ms during a concurrent build, and 5041 ms in a full run
+// that hit Vitest's default 5000 ms. See docs/plans/test-timeout-fix.md.
+const timeoutUnderLoadMs = 20_000;
+
 describe("source text", () => {
   it("has no raw control, replacement, byte-order or bidi control characters, and no invalid UTF-8", () => {
     const findings: string[] = [];
@@ -64,7 +71,7 @@ describe("source text", () => {
       if (bytes !== undefined) findings.push(...textProblems(path, bytes));
     }
     expect(findings).toEqual([]);
-  });
+  }, timeoutUnderLoadMs);
 
   // Synthetic bytes: the damage is built from code points so this file stays clean.
   const encode = (text: string) => new TextEncoder().encode(text);
