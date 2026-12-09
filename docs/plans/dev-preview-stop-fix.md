@@ -1,6 +1,6 @@
 # Dev/preview stop fix: a clean Ctrl+C stop, and the preview checks passing again
 
-Status: Approved with conditions (2026-12-09); Session 1 done (2026-12-09, uncommitted, the content of commit 1); Sessions 1 and 2 done; manual check passed, review 0 P1 / 0 P2 / 5 P3 fixed, full checks passed (2026-12-09); commits next (D6) · Branch: `feat/stage8-polish` (D6) · Milestone: UI rebuild Stage 8, P3-13 follow-ups (owner's order 2026-12-09: right after the stopped-container fix, before checkpoint (b))
+Status: Done, committed (2026-12-09): `102a8e4` (commit 1, spec fix) and `793953b` (commit 2, Ctrl+C fix); not pushed · Branch: `feat/stage8-polish` (D6) · Milestone: UI rebuild Stage 8, P3-13 follow-ups
 
 ## Goal
 
@@ -87,7 +87,7 @@ Causes, from the stopped-container fix's progress log, plus one found while plan
 - Checks to run: `npm run build`, `test:preview:local`, `test:dev:local`, lint, typecheck, `npm test`.
 - Done when: AC 6 and 7 hold.
 
-### Session 2 — Part 1: the Ctrl+C stop
+### Session 2 — Part 1: the Ctrl+C stop (done 2026-12-09)
 - Steps:
   1. `interactive-server.ts` with unit tests.
   2. The real-process test and its removal proof.
@@ -129,6 +129,14 @@ Causes, from the stopped-container fix's progress log, plus one found while plan
 ## Progress log
 
 Newest first; filled by /handoff and /review-checkpoint.
+
+### 2026-12-09 — Sessions 1 and 2 — committed (handoff)
+- **State:** done · branch `feat/stage8-polish` at `793953b`, 2 commits ahead of origin (not pushed) · uncommitted: none
+- **Done:** commit 1 `102a8e4` `test(preview): follow the rebuilt UI and the P3-13 lock in the preview checks` (8 files, built from the Session 1 snapshot plus the README footer line); commit 2 `793953b` `fix(tools): let the server finish its own stop on Ctrl+C in dev and preview` (10 files). Details in the entries below.
+- **Decisions:** owner: D1–D6 as approved; "move the test to tools/database/stop-once.test.ts and undo the Vitest config change"; README exit codes from measured codes only; Ctrl+C before ready exits 130; timeout fix in commit 2, "keep commit 1 exactly as proven"; D6 safety net (checksummed copies before, verification and `git status` after); "No further review. Show me both commits before any push."
+- **Checks:** full rule checks before commit 2 -> all passed (entry "Full rule checks after the review fixes"); commit 1 alone in a temporary worktree: `npm ci` -> passed, `npm run lint` -> passed, `npm run typecheck` -> passed, `npm test` -> 81 files passed, 1 skipped; 906 passed, 2 skipped; no `.cache` there; worktree removed. Safety net: 14 files checksummed; all matched after `git update-ref` + `git reset` and after commit 2; `git status` clean. Commits: no personal paths in content, no attribution trailers. Not run: push and CI (Linux real-process branch first runs there); `preview:local` by hand; manual double press.
+- **Open issues / risks:** the Linux real-process tests are unverified until CI; macOS/Linux one-Ctrl+C via npm (pre-launch item in `ui-redesign.md`); `npm ci` reports the known 3 high advisories in the `effect` chain (unchanged).
+- **Next step:** on the owner's go, push `feat/stage8-polish` and watch the GitHub Actions run (report `interactive-server.test.ts` on Linux); do not fix failures without the owner's go.
 
 ### 2026-12-09 — Full rule checks after the review fixes: all pass
 - **Checks** (container `usp-m1b-3adce602878b-postgres`, ID `72e20490c0fd…`, confirmed first): `npm run lint` -> passed; `npm run typecheck` -> passed; `npm test` -> 83 files passed, 1 skipped; 929 passed, 2 skipped; `db:guard-check` -> passed; `db:test` -> 254 passed, 18 skipped; `test:e2e:shell` -> 68 passed, 3 skipped; `test:e2e:messaging` -> 49 passed; `build` -> passed; `test:e2e` -> 18 passed; `test:preview:local` -> 3 passed; `test:dev:local` -> 5 passed.
