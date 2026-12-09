@@ -31,7 +31,7 @@ For substantial tasks outside these commands, give a short plan with acceptance 
 - The owner works on Windows; README commands use PowerShell `npm.cmd`. In Claude Code's shell use `npm run ...` and `npx ...`.
 - If `node --version` is not 24.21.0, put the portable runtime first on PATH for that command: `export PATH="$PWD/.tools/node-v24.21.0-win-x64:$PATH"` (Git Bash).
 - Cheap checks: `npm run lint`, `npm run typecheck`, `npm test`, `npm run db:validate`. Database and browser suites (`npm run db:test`, `npm run test:e2e*`) need Docker Desktop running and take longer; run them when the change warrants it and say so.
-- Before any commit that touches `tools/database/`, also run `npm run test:preview:local` (after `npm run build`) and `npm run test:dev:local` (owner, 2026-12-09). Known failures until the preview spec is fixed: `docs/plans/ui-redesign.md`, Verification plan.
+- Before any commit that touches `tools/database/`, also run `npm run test:preview:local` (after `npm run build`) and `npm run test:dev:local` (owner, 2026-12-09). Any failure blocks the commit.
 - `npm run dev` is long-running: start it only when asked, in the background, and stop it with `npm run dev:stop`.
 - Run from `D:\` with an uppercase drive letter. A lowercase `d:\` path makes Vitest load twice and fail with 'failed to find the runner'. If the local database is stopped, `npm run db:resume` restarts it.
 

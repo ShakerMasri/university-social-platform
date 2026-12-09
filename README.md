@@ -117,7 +117,7 @@ The preview default is port **3200**; dev always uses **3000**, and browser test
 
 For automated preview verification, build first, ensure the guarded database setup exists and run `npm.cmd run test:preview:local`. It uses a fresh disposable test database and port 3201 by default, then removes its own test database/control file. Keep the manual preview stopped while rebuilding or running that check. This is separate evidence from the ordinary/synthetic browser suites.
 
-For the hot-reload workflow check, stop dev/preview and run `npm.cmd run test:dev:local`. No production build is needed. This reuses the preview browser checks in development mode against a disposable database, then verifies hot reload, forged websocket Host/Origin denial and session/profile/post persistence across a server restart. It temporarily edits and restores `src/app/[locale]/shell/shell-frame.tsx`; avoid concurrent edits to that file during this command. Traces, screenshots and videos are disabled. Automated tests never use the development database.
+For the hot-reload workflow check, stop dev/preview and run `npm.cmd run test:dev:local`. No production build is needed. This reuses the preview browser checks in development mode against a disposable database, then verifies hot reload, forged websocket Host/Origin denial and session/profile/post persistence across a server restart. It temporarily edits and restores `src/app/[locale]/shell/frame-basics.tsx`; avoid concurrent edits to that file during this command. Traces, screenshots and videos are disabled. Automated tests never use the development database.
 
 
 ## Check the application

@@ -16,7 +16,7 @@ export async function verifyDevelopmentLifecycle(page: Page, context: BrowserCon
     } });
     expect(response.status()).toBe(403);
   }
-  const source = resolve("src/app/[locale]/shell/shell-frame.tsx");
+  const source = resolve("src/app/[locale]/shell/frame-basics.tsx");
   const original = readFileSync(source, "utf8");
   const modified = original.replace("<footer className={styles.footer}>", '<footer className={styles.footer} data-development-refresh="verified">');
   expect(modified !== original).toBe(true);
