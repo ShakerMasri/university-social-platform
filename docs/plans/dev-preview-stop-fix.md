@@ -1,6 +1,6 @@
 # Dev/preview stop fix: a clean Ctrl+C stop, and the preview checks passing again
 
-Status: Done, committed (2026-12-09): `102a8e4` (commit 1, spec fix) and `793953b` (commit 2, Ctrl+C fix); not pushed · Branch: `feat/stage8-polish` (D6) · Milestone: UI rebuild Stage 8, P3-13 follow-ups
+Status: Done, committed (2026-12-09): `102a8e4` (commit 1, spec fix) and `793953b` (commit 2, Ctrl+C fix); pushed with `76e8ff8` (`git branch -r --contains`); CI run 48323051334 success · Branch: `feat/stage8-polish` (D6) · Milestone: UI rebuild Stage 8, P3-13 follow-ups
 
 ## Goal
 
@@ -130,9 +130,16 @@ Causes, from the stopped-container fix's progress log, plus one found while plan
 
 Newest first; filled by /handoff and /review-checkpoint.
 
+### 2026-12-09 — /review-checkpoint (`cec5821` only)
+- **Verdict:** 0 P1, 1 P2, 2 P3 (none fixed yet; owner to choose). Every factual claim in the commit was confirmed against measured evidence.
+  - P2-1: two Status lines still contradict the correction: this plan's line 3 still says "not pushed"; `ui-redesign.md` line 3 still names the two small fixes as next.
+  - P3-1: `stopped-container-fix.md` Status and handoff still say the push awaits the owner's go; `3247151` is on origin and CI run 48293431416 succeeded (its log not read).
+  - P3-2: "Linux real-process branch is now verified in CI" covers the fake-server harness only, not `server.mts` or a terminal Ctrl+C through npm.
+- **Reviewer checks:** `git branch -r --contains` for `102a8e4`, `793953b`, `76e8ff8` -> all on origin; `gh run view 48323051334` (+ `--log`) -> success, Ubuntu, headSha `76e8ff8`, `interactive-server.test.ts` 19 tests, none skipped; docs-only by `--name-only`; no trailer; added-lines Unicode/personal-data scan clean. Not run by the reviewer: lint, typecheck, `npm test` (working tree has out-of-scope edits; agent ran lint and `npm test` earlier: passed).
+
 ### 2026-12-09 — State correction: pushed, CI passed
 - **Correction (owner, 2026-12-09):** the handoff below says "not pushed"; that is out of date. `102a8e4`, `793953b` and `76e8ff8` are pushed (`origin/feat/stage8-polish` = `76e8ff8`).
-- **CI:** run 48323051334 ("Application checks", Ubuntu, `76e8ff8`) -> success; `tools/database/interactive-server.test.ts` 19 tests passed, none skipped, so the Linux real-process branch is now verified in CI. Confirmed with `gh run list` and `gh run view --log`.
+- **CI:** run 48323051334 ("Application checks", Ubuntu, `76e8ff8`) -> success; `tools/database/interactive-server.test.ts` 19 tests passed, none skipped, so the Linux real-process branch (fake-server harness) is now verified in CI. The real server (`server.mts`) and a real Ctrl+C through npm are not covered by it; they stay in the pre-launch list ("one Ctrl+C on macOS/Linux" in `ui-redesign.md`). Confirmed with `gh run list` and `gh run view --log`.
 - **Still open:** macOS never runs; the macOS/Linux one-Ctrl+C via npm stays a pre-launch item in `ui-redesign.md`.
 - **Next step:** Stage 8 checkpoint (b), accessibility; the owner runs `/plan-feature` for it.
 

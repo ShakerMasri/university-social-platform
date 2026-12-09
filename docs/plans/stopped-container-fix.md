@@ -1,6 +1,6 @@
 # Stopped-container fix: refuse before writing a test record, list every not-ready record
 
-Status: Done (2026-12-09): built, checked, owner's manual check passed; three reviews, each 0 P1 / 0 P2 (4, 3 and 3 P3, all fixed), plus the state-read retry; committed together with this plan on `feat/stage8-polish`; push awaits the owner's go · Branch: `feat/stage8-polish` (D5) · Milestone: UI rebuild Stage 8, P3-13 follow-up (owner's order 2026-12-09: first, before the dev/preview control file fix and checkpoint (b))
+Status: Done (2026-12-09): built, checked, owner's manual check passed; three reviews, each 0 P1 / 0 P2 (4, 3 and 3 P3, all fixed), plus the state-read retry; committed together with this plan on `feat/stage8-polish`; `3247151` pushed (on `origin/feat/stage8-polish`, `git branch -r --contains`); CI run 48293431416 concluded success (`gh run view`) · Branch: `feat/stage8-polish` (D5) · Milestone: UI rebuild Stage 8, P3-13 follow-up (owner's order 2026-12-09: first, before the dev/preview control file fix and checkpoint (b))
 
 ## Goal
 
@@ -111,6 +111,9 @@ Local tooling only: no app routes, schema or migration changes, and no change to
 ## Progress log
 
 Newest first; filled by /handoff and /review-checkpoint.
+
+### 2026-12-09 — State correction: pushed, CI passed
+- **Correction (review of `cec5821`, P3-1):** the Status line and the handoff below said the push awaited the owner's go; that is out of date. Measured: `3247151` is on `origin/feat/stage8-polish` (`git branch -r --contains 3247151`); CI run 48293431416 ("Application checks", push, headSha `3247151`) concluded success (`gh run view`). That run's log was not read, so which tests ran in it is not recorded here.
 
 ### 2026-12-09 — Session 2 (continued) — Third-review fixes, the full rule checks, commit
 - **Owner (2026-12-09):** "fix all three P3s, with a removal proof for P3-2"; then the full rule checks and the commit, no fourth review; show `git show --stat` and `git status`; the body names the new check rule in `CLAUDE.md` and `AGENTS.md`; check for personal paths; "Don't push until I say so." Also a follow-up: the reads before `docker start` are still not retried (recorded in `ui-redesign.md`, P3-13 "Follow-ups", with the workaround: wait for Docker Desktop's "Engine running", or run `db:resume` again).
