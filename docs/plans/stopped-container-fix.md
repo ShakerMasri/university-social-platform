@@ -113,7 +113,7 @@ Local tooling only: no app routes, schema or migration changes, and no change to
 Newest first; filled by /handoff and /review-checkpoint.
 
 ### 2026-12-09 — State correction: pushed, CI passed
-- **Correction (review of `cec5821`, P3-1):** the Status line and the handoff below said the push awaited the owner's go; that is out of date. Measured: `3247151` is on `origin/feat/stage8-polish` (`git branch -r --contains 3247151`); CI run 48293431416 ("Application checks", push, headSha `3247151`) concluded success (`gh run view`). That run's log was not read, so which tests ran in it is not recorded here.
+- **Correction (review of `cec5821`, P3-1):** the Status line and the handoff below said the push awaited the owner's go; that is out of date. Measured: `3247151` is on `origin/feat/stage8-polish` (`git branch -r --contains 3247151`); CI run 48293431416 ("Application checks", push, headSha `3247151`) concluded success (`gh run view`). When this correction was written, that run's log had not been read; it was read afterwards (next bullet). (Corrected 2026-12-10, review of `29e0e05`/`9f706bf`, P3-5.)
 - **Open item closed (2026-12-09): the first Linux CI run of `local-commands.test.ts`.** Source: `gh run view 48293431416 --log` (step "Run npm test"). Seen in the log: `✓ tools/database/local-commands.test.ts (4 tests)`; `Test Files  81 passed | 1 skipped (82)`; `Tests  907 passed | 1 skipped (908)`. The log prints a per-file skip count when a file has skips (`evidence-passage-evaluation.test.ts (1 test | 1 skipped)`, the run's only skipped test), and the `local-commands.test.ts` line has none, so its 4 tests ran and none was skipped.
 
 ### 2026-12-09 — Session 2 (continued) — Third-review fixes, the full rule checks, commit
